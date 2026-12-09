@@ -1,0 +1,1209 @@
+#!/usr/bin/env python3
+"""
+抖音小游戏全链路复刻与投放工作台 —— 本地零依赖后端服务 (Python 内置 http.server + sqlite3)
+启动方式：python server.py 或双击 启动情报台.bat
+"""
+import base64
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(ROOT_DIR, "data")
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+DB_PATH = os.path.join(DATA_DIR, "tracker.db")
+HOST = "127.0.0.1"
+PORT = 8080
+
+DEFAULT_UNITY_CHECKLIST = [
+    {"id": "u1", "group": "Unity WebGL 体积与内存红线", "text": "开启 IL2CPP + Strip Engine Code（Medium/High）裁剪未用模块", "done": False},
+    {"id": "u2", "group": "Unity WebGL 体积与内存红线", "text": "首包体积 ≤ 4MB，大资源走 Addressables / AssetBundle 远程 CDN 分包", "done": False},
+    {"id": "u3", "group": "Unity WebGL 体积与内存红线", "text": "纹理统一压缩（ASTC / 降分辨率），音频降码率，严控 iOS 内存峰值防闪退", "done": False},
+    {"id": "u4", "group": "Unity WebGL 体积与内存红线", "text": "首屏加载时间 ≤ 3 秒（买量落地页流失率关键指标）", "done": False},
+    {"id": "s1", "group": "抖音 StarkSDK 与变现接入", "text": "集成抖音小游戏官方 Unity 转换工具 / StarkSDK 并完成真机调试", "done": False},
+    {"id": "s2", "group": "抖音 StarkSDK 与变现接入", "text": "配置激励视频、插屏、Banner 广告位 ID 并验证回调发奖防刷", "done": False},
+    {"id": "s3", "group": "抖音 StarkSDK 与变现接入", "text": "接入抖音侧边栏复访奖励与录屏分享（提升次留与自然裂变）", "done": False},
+    {"id": "c1", "group": "资质与防同质化过审自检", "text": "资质齐备：IAA 已备软著+主体备案（若含 IAP 需确认版号资质）", "done": False},
+    {"id": "c2", "group": "资质与防同质化过审自检", "text": "美术、图标、游戏名称、UI 排版已做原创差异化，避开同质化拒审", "done": False},
+    {"id": "c3", "group": "资质与防同质化过审自检", "text": "核心玩法已加入 1～2 处微创新或题材融合，隐私协议与健康提示合规", "done": False},
+]
+
+
+def get_conn():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS snapshots (
+                snapshot_date TEXT NOT NULL,
+                game_id TEXT NOT NULL,
+                board_type TEXT NOT NULL DEFAULT 'mini',
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '未分类',
+                developer TEXT NOT NULL DEFAULT '未知厂商',
+                monetization TEXT NOT NULL DEFAULT '混变',
+                stage TEXT NOT NULL DEFAULT '稳健期',
+                launch_days INTEGER NOT NULL DEFAULT 30,
+                heat INTEGER NOT NULL DEFAULT 0,
+                plays INTEGER NOT NULL DEFAULT 0,
+                active_creatives INTEGER NOT NULL DEFAULT 0,
+                new_creatives_7d INTEGER NOT NULL DEFAULT 0,
+                creative_growth INTEGER NOT NULL DEFAULT 0,
+                creative_type TEXT NOT NULL DEFAULT '',
+                hook TEXT NOT NULL DEFAULT '',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                traffic_json TEXT NOT NULL DEFAULT '{"feed":55,"creator":30,"live":15}',
+                icon_url TEXT NOT NULL DEFAULT '',
+                store_url TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (snapshot_date, game_id)
+            );
+            CREATE TABLE IF NOT EXISTS watchlist (
+                game_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS notes (
+                game_id TEXT PRIMARY KEY,
+                content TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS custom_creatives (
+                cid TEXT PRIMARY KEY,
+                game_id TEXT NOT NULL,
+                copy TEXT NOT NULL,
+                url TEXT NOT NULL DEFAULT '',
+                hook TEXT NOT NULL DEFAULT '',
+                style TEXT NOT NULL DEFAULT '团队录入',
+                format TEXT NOT NULL DEFAULT '真实素材',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS projects (
+                project_id TEXT PRIMARY KEY,
+                game_id TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '未分类',
+                monetization TEXT NOT NULL DEFAULT 'IAA',
+                clone_cycle TEXT NOT NULL DEFAULT '1-2周',
+                clone_grade TEXT NOT NULL DEFAULT 'A',
+                stage_idx INTEGER NOT NULL DEFAULT 2,
+                status TEXT NOT NULL DEFAULT '体验采集',
+                reskin_theme TEXT NOT NULL DEFAULT '',
+                gameplay_notes TEXT NOT NULL DEFAULT '',
+                ad_points TEXT NOT NULL DEFAULT '',
+                capture_links_json TEXT NOT NULL DEFAULT '[]',
+                ai_result_json TEXT NOT NULL DEFAULT '{}',
+                checklist_json TEXT NOT NULL DEFAULT '[]',
+                publish_logs_json TEXT NOT NULL DEFAULT '[]',
+                ua_plan_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS project_files (
+                file_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                mime TEXT NOT NULL DEFAULT 'image/png',
+                rel_path TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ai_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                gemini_key TEXT NOT NULL DEFAULT '',
+                gemini_model TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+                llm_base TEXT NOT NULL DEFAULT 'https://api.deepseek.com/v1',
+                llm_key TEXT NOT NULL DEFAULT '',
+                llm_model TEXT NOT NULL DEFAULT 'deepseek-chat',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
+            """
+        )
+        # 兼容旧库自动补列
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(snapshots)").fetchall()}
+        for col_name in ("icon_url", "store_url", "summary"):
+            if col_name not in cols:
+                conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
+
+
+def list_dates(conn):
+    rows = conn.execute(
+        "SELECT DISTINCT snapshot_date FROM snapshots ORDER BY snapshot_date DESC"
+    ).fetchall()
+    return [r["snapshot_date"] for r in rows]
+
+
+HEAVY_PUBLISHERS = (
+    "mihoyo", "hoyoverse", "cognosphere", "米哈游", "tencent", "腾讯", "level infinite", "proxima beta", "tiMi",
+    "netease", "网易", "gryphline", "hypergryph", "鹰角", "kuro", "库洛", "papergames", "infold", "叠纸",
+    "century games", "点点互动", "lilith", "莉莉丝", "funplus", "趣加", "supercell", "activision", "electronic arts",
+    "riot", "krafton", "garena", "square enix", "bandai namco", "sega", "nexon", "netmarble", "ncsoft", "com2us",
+    "shift up", "hotta", "完美世界", "西山居", "朝夕光年", "灵犀互娱", "n2e", "kakao games", "smilegate",
+    "neowiz", "devsisters", "ubisoft", "take-two", "rockstar", "blizzard", "epic games", "miniclip", "playrix",
+    "scopely", "moonton", "沐瞳", "yostar", "悠星", "魔方", "光子", "天美", "琳琅天上", "三七互娱重度",
+)
+HEAVY_NAMES = (
+    "王者", "和平精英", "原神", "星穹铁道", "绝区零", "鸣潮", "明日方舟", "终末地", "星布谷地", "异环", "无限暗示",
+    "neverness", "逆水寒", "燕云", "永劫", "梦幻西游", "第五人格", "火影", "英雄联盟", "恋与", "光与夜",
+    "崩坏", "尘白", "少女前线", "碧蓝", "妖女精灵", "妖精的尾巴", "伍六七", "金铲铲", "三角洲", "暗区突围",
+    "使命召唤", "call of duty", "pubg", "free fire", "genshin", "wuthering", "honkai", "nikke", "妮姬",
+    "arknights", "blue archive", "魔灵召唤", "七骑士", "棕色尘埃", "cookierun", "美少女战士", "fc 足球", "创造球会",
+    "efootball", "mobile legends", "clash of clans", "clash royale", "brawl stars", "元气骑士前传",
+    "grand theft auto", "elden ring", "黑神话", "counter-strike", "apex", "dota",
+)
+
+
+def classify_game(btype, name, category, summary, launch_days, price_cny=None, developer=""):
+    blob = f"{name} {category} {summary}"
+    rules = [
+        ("消除/找茬", ("消除", "消消", "找茬", "找一找", "整理", "收纳", "合成", "连连看", "三消", "大鹅", "羊了个羊", "麻将", "方块", "拧螺丝", "解谜", "益智"), "1-2周", "IAA"),
+        ("模拟经营", ("经营", "餐厅", "超市", "百货", "农场", "花园", "小镇", "大东家", "开店", "咖啡", "厨房", "模拟器", "Simulator", "Tycoon"), "1-2周", "IAA"),
+        ("塔防割草", ("塔防", "僵尸", "割草", "肉鸽", "Roguelike", "幸存者", "Survivor", "防守", "保卫", "弹幕"), "1-2月", "混变"),
+        ("放置卡牌", ("放置", "挂机", "卡牌", "修仙", "砍树", "咸鱼", "开箱", "养成", "回合"), "1-2月", "混变"),
+        ("策略SLG", ("冬日", "生存", "策略", "三国", "帝国", "蚁国", "战争", "自走棋", "金铲铲", "SLG"), "1-2月", "IAP"),
+        ("派对休闲", ("派对", "蛋仔", "跑酷", "黑洞", "吞噬", "跳一跳", "桌球", "台球", "台球", "休闲", "街机", "弹珠", "清洁", "停车", "解环", "收杂物", "火锅", "射箭", "一箭", "挪车", "拼图", "画线", "解压"), "1-2周", "IAA"),
+        ("棋牌桌游", ("斗地主", "麻将", "象棋", "围棋", "扑克", "掼蛋", "棋牌", "五子棋"), "1-2周", "混变"),
+        ("射击FPS", ("射击", "枪战", "精英", "三角洲", "暗区", "吃鸡", "狙击", "FPS", "Counter-Strike", "PUBG"), "重度不建议", "IAP"),
+        ("重度竞技/RPG", ("王者", "原神", "星穹铁道", "鸣潮", "逆水寒", "燕云", "永劫", "梦幻西游", "第五人格", "火影", "英雄联盟", "恋与", "开放世界", "MMO"), "重度不建议", "IAP"),
+    ]
+    matched_cat = category if category and category != "游戏" else "综合游戏"
+    cycle = "1-2月"
+    mon = "买断制" if (btype == "steam" and price_cny and price_cny > 0) else ("IAA" if btype in ("douyin", "wechat", "tiktok") else "混变")
+
+    matched_label = None
+    for label, kws, cyc, default_mon in rules:
+        if any(k.lower() in blob.lower() for k in kws):
+            matched_cat = label
+            matched_label = label
+            cycle = cyc
+            if btype != "steam":
+                mon = default_mon
+            break
+
+    # 大厂 / 重度名单：只要不是轻度玩法（1-2周），一律标为重度不建议
+    low_name = name.lower()
+    low_dev = str(developer or "").lower()
+    heavy_hit = any(k.lower() in low_name for k in HEAVY_NAMES) or any(p.lower() in low_dev for p in HEAVY_PUBLISHERS)
+    if heavy_hit and cycle != "1-2周":
+        cycle = "重度不建议"
+        if matched_label is None:
+            matched_cat = "大厂重度"
+        if btype != "steam":
+            mon = "IAP"
+
+    if cycle == "重度不建议":
+        grade = "C"
+    elif cycle == "1-2周":
+        grade = "S" if launch_days <= 90 else "A"
+    elif matched_label is None:
+        # 识别不出玩法时不乱给 A，标为待评估
+        cycle, grade = "待评估", "B"
+    else:
+        grade = "A" if launch_days <= 90 else "B"
+
+    return matched_cat, cycle, grade, mon
+
+
+def fetch_apple_cn_chart(kind="free", limit=50):
+    feed = "topfreeapplications" if kind == "free" else "topgrossingapplications"
+    url = f"https://itunes.apple.com/cn/rss/{feed}/limit={limit}/genre=6014/json"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    entries = data.get("feed", {}).get("entry", []) or []
+    now = datetime.now()
+    items = []
+    for idx, e in enumerate(entries):
+        name = (e.get("im:name") or {}).get("label", "").strip()
+        if not name:
+            continue
+        dev = (e.get("im:artist") or {}).get("label", "未知厂商").strip()
+        raw_cat = ((e.get("category") or {}).get("attributes") or {}).get("label", "游戏").strip()
+        imgs = e.get("im:image") or []
+        icon_url = imgs[-1].get("label", "") if imgs else ""
+        links = e.get("link")
+        store_url = ""
+        if isinstance(links, list) and links:
+            store_url = (links[0].get("attributes") or {}).get("href", "")
+        elif isinstance(links, dict):
+            store_url = (links.get("attributes") or {}).get("href", "")
+        summary = ((e.get("summary") or {}).get("label") or "").strip()[:300]
+        rel_str = ((e.get("im:releaseDate") or {}).get("label") or "")[:10]
+        launch_days = 30
+        if rel_str:
+            try:
+                launch_days = max(1, (now - datetime.strptime(rel_str, "%Y-%m-%d")).days)
+            except Exception:
+                pass
+        app_id = ((e.get("id") or {}).get("attributes") or {}).get("im:id") or f"{idx}_{name}"
+        cat, _, _, mon = classify_game("appstore", name, raw_cat, summary, launch_days)
+        stage = "起量期" if launch_days <= 45 else ("放量期" if idx < 15 else "稳健期")
+        score = max(10, 101 - idx)
+        items.append(
+            {
+                "id": f"appstore_{kind}_{app_id}",
+                "type": "appstore",
+                "name": name,
+                "category": cat,
+                "developer": dev,
+                "monetization": mon,
+                "stage": stage,
+                "launchDays": launch_days,
+                "heat": score,
+                "plays": 0,
+                "activeCreatives": 0,
+                "newCreatives7d": 0,
+                "creativeGrowth": 0,
+                "creativeType": "App Store 中国区实时榜",
+                "hook": summary[:90] + ("…" if len(summary) > 90 else "") if summary else "点击右侧去抖音/巨量创意查看真实买量视频",
+                "tags": ["App Store", "免费榜" if kind == "free" else "畅销榜"],
+                "iconUrl": icon_url,
+                "storeUrl": store_url,
+                "summary": summary,
+            }
+        )
+    return items
+
+
+def fetch_gravity_rank(platform="douyin"):
+    """抓取引力引擎公开小游戏排行榜（官方公开展示各榜前20名，无需登录）。"""
+    import html as htmllib
+
+    url = f"https://rank.gravity-engine.com/{platform}/day/"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        page = resp.read().decode("utf-8", "ignore")
+
+    m = re.search(r'<script id="rank-structured-data"[^>]*>(.*?)</script>', page, re.S)
+    if not m:
+        raise ValueError("未找到榜单数据，页面结构可能已变更")
+    ld = json.loads(m.group(1))
+    lists = []
+    for lst in ld.get("mainEntity", []) or []:
+        lname = str(lst.get("name") or "").split("·")[-1].strip() or "榜单"
+        names = [str(x.get("name") or "").strip() for x in (lst.get("itemListElement") or [])]
+        lists.append((lname, [n for n in names if n]))
+
+    # 从页面正文提取图标 / 一句话描述 / 发行商
+    detail = {}
+    for nm in re.finditer(r'class="rank-app-name[^"]*" title="([^"]+)"', page):
+        name = htmllib.unescape(nm.group(1)).strip()
+        if name in detail:
+            continue
+        before = page[max(0, nm.start() - 2500): nm.start()]
+        after = page[nm.end(): nm.end() + 2500]
+        icons = re.findall(r'<img alt="' + re.escape(nm.group(1)) + r'"[^>]*src="(https?://[^"]+)"', before)
+        desc_m = re.search(r'class="rank-app-description[^"]*"[^>]*>\s*(.*?)\s*</div>', after, re.S)
+        pub_m = re.search(r'class="app-publisher[^"]*"[^>]*title="([^"]+)"', after)
+        desc = htmllib.unescape(desc_m.group(1)).strip().strip('"') if desc_m else ""
+        if desc_m and 'rank-app-name' in after[: desc_m.start()]:
+            desc = ""
+        detail[name] = {
+            "icon": icons[-1] if icons else "",
+            "desc": desc,
+            "publisher": htmllib.unescape(pub_m.group(1)).strip() if pub_m else "",
+        }
+
+    merged = {}
+    for li, (lname, names) in enumerate(lists):
+        for pos, name in enumerate(names, start=1):
+            g = merged.setdefault(name, {"tags": [], "heat": 0})
+            g["tags"].append(f"{lname}#{pos}")
+            score = (200 if li == 0 else 120 if li == 1 else 90) - pos
+            g["heat"] = max(g["heat"], score)
+
+    label = "抖音" if platform == "douyin" else "微信"
+    items = []
+    for name, g in merged.items():
+        d = detail.get(name, {})
+        desc = d.get("desc", "")
+        cat, _, _, mon = classify_game(platform, name, "小游戏", desc, 30)
+        new_flag = any(t.startswith("新游榜") for t in g["tags"])
+        items.append(
+            {
+                "id": f"{platform}_{name}",
+                "type": platform,
+                "name": name,
+                "category": cat,
+                "developer": d.get("publisher") or f"{label}小游戏",
+                "monetization": mon,
+                "stage": "起量期" if new_flag else "放量期",
+                "launchDays": 14 if new_flag else 60,
+                "heat": g["heat"],
+                "plays": 0,
+                "activeCreatives": 0,
+                "newCreatives7d": 0,
+                "creativeGrowth": 0,
+                "creativeType": f"{label}小游戏 · 引力引擎公开日榜",
+                "hook": desc or " / ".join(g["tags"]),
+                "tags": g["tags"],
+                "iconUrl": d.get("icon", ""),
+                "storeUrl": url,
+                "summary": (desc + "  " if desc else "") + "在榜：" + "、".join(g["tags"]),
+            }
+        )
+    return items
+
+
+def fetch_google_play_featured(gl="US"):
+    """抓取 Google Play 游戏首页（公开页面）上展示的游戏。注意：这是首页推荐位，不是下载量排行。"""
+    import html as htmllib
+
+    url = f"https://play.google.com/store/games?hl=zh-CN&gl={gl}"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    })
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        page = resp.read().decode("utf-8", "ignore")
+
+    items, seen = [], set()
+    for m in re.finditer(r'<a [^>]*href="[^"]*/store/apps/details\?id=([a-zA-Z0-9_\.]+)[^"]*"[^>]*>', page):
+        pkg = m.group(1)
+        if pkg in seen:
+            continue
+        block = page[m.end(): m.end() + 3000].split("</a>")[0]
+        name = ""
+        t = re.search(r'<div title="([^"]{1,80})"', block)
+        if t:
+            name = htmllib.unescape(t.group(1)).strip()
+        if not name:
+            a = re.search(r'alt="图标图片“([^”]{1,80})”"', block)
+            if a:
+                name = htmllib.unescape(a.group(1)).strip()
+        spans = [htmllib.unescape(s).strip() for s in re.findall(r'<span[^>]*>([^<]{1,80})</span>', block)]
+        spans = [s for s in spans if s and s != "•"]
+        if not name and spans:
+            name = spans[0]
+        if not name:
+            continue
+        dev = "Google Play"
+        raw_cat = "Google Play 游戏"
+        if spans and spans[0] == name and len(spans) > 1 and "岁" not in spans[1]:
+            dev = spans[1]
+        GP_GENRES = ("街机", "卡牌", "策略", "角色扮演", "动作", "休闲", "益智", "模拟", "体育", "竞速", "冒险", "文字", "音乐", "桌面", "家庭聚会", "棋类", "问答", "字词", "教育", "赌场")
+        if dev in GP_GENRES:
+            raw_cat, dev = dev, "Google Play"
+        rating_m = re.search(r'获评 ([0-9.]+) 颗星', block)
+        icon_m = re.search(r'<img src="(https://play-lh\.googleusercontent\.com/[^"]+)"', block)
+        seen.add(pkg)
+        idx = len(items)
+        cat, _, _, mon = classify_game("googleplay", name, raw_cat, "", 60)
+        icon = icon_m.group(1) if icon_m else ""
+        if icon:
+            icon = re.sub(r"=(s|w)\d+[^\"]*-rw$", "=s128-rw", icon)
+        rating_txt = f" · 评分 {rating_m.group(1)}" if rating_m else ""
+        items.append({
+            "id": f"googleplay_{pkg}",
+            "type": "googleplay",
+            "name": name,
+            "category": cat,
+            "developer": dev,
+            "monetization": mon,
+            "stage": "放量期",
+            "launchDays": 60,
+            "heat": max(10, 150 - idx),
+            "plays": 0,
+            "activeCreatives": 0,
+            "newCreatives7d": 0,
+            "creativeGrowth": 0,
+            "creativeType": f"Google Play 游戏首页推荐（{gl}）",
+            "hook": f"Google Play {gl} 区游戏首页第 {idx + 1} 个推荐位{rating_txt}",
+            "tags": [f"首页推荐#{idx + 1}", f"{gl}区"],
+            "iconUrl": icon,
+            "storeUrl": f"https://play.google.com/store/apps/details?id={pkg}",
+            "summary": f"包名：{pkg}。来自 Google Play {gl} 区游戏首页公开推荐位（编辑精选，非下载量排行）。",
+        })
+    return items
+
+
+def fetch_steam_chart():
+    url = "https://store.steampowered.com/api/featuredcategories/?cc=cn&l=schinese"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    seen = set()
+    items = []
+    buckets = [
+        ("热销榜", (data.get("top_sellers") or {}).get("items") or []),
+        ("热门新品", (data.get("new_releases") or {}).get("items") or []),
+        ("特惠热榜", (data.get("specials") or {}).get("items") or []),
+    ]
+    rank_idx = 0
+    for tag_name, arr in buckets:
+        for it in arr:
+            aid = it.get("id")
+            name = str(it.get("name") or "").strip()
+            if not aid or not name or aid in seen:
+                continue
+            seen.add(aid)
+            final_cents = it.get("final_price") or 0
+            price_cny = round(final_cents / 100.0, 2) if final_cents else 0
+            price_label = "免费游玩" if price_cny == 0 else f"¥{price_cny:g}"
+            disc = it.get("discount_percent") or 0
+            if disc:
+                price_label += f" (-{disc}%)"
+            cat, _, _, mon = classify_game("steam", name, "Steam 游戏", tag_name, 30, price_cny)
+            items.append(
+                {
+                    "id": f"steam_{aid}",
+                    "type": "steam",
+                    "name": name,
+                    "category": cat,
+                    "developer": f"Steam · {price_label}",
+                    "monetization": "免费游玩" if price_cny == 0 else "买断制",
+                    "stage": "起量期" if tag_name == "热门新品" else "放量期",
+                    "launchDays": 14 if tag_name == "热门新品" else 90,
+                    "heat": max(10, 100 - rank_idx),
+                    "plays": 0,
+                    "activeCreatives": 0,
+                    "newCreatives7d": 0,
+                    "creativeGrowth": 0,
+                    "creativeType": f"Steam {tag_name}",
+                    "hook": f"Steam {tag_name} · {price_label}（可关注独立/轻度玩法移植小游戏）",
+                    "tags": ["Steam", tag_name, price_label],
+                    "iconUrl": it.get("header_image") or it.get("large_capsule_image") or "",
+                    "storeUrl": f"https://store.steampowered.com/app/{aid}/",
+                    "summary": f"Steam 实时{tag_name}在榜游戏，当前国区售价：{price_label}。",
+                }
+            )
+            rank_idx += 1
+    return items
+
+
+def build_rankings(conn, board_type, req_date):
+    dates = list_dates(conn)
+    if not dates:
+        return {"empty": True, "availableDates": [], "list": []}
+
+    target_date = req_date if req_date in dates else dates[0]
+    date_idx = dates.index(target_date)
+    prev_date = dates[date_idx + 1] if date_idx + 1 < len(dates) else None
+
+    PLATFORMS = ("appstore", "googleplay", "steam", "douyin", "wechat", "tiktok", "mini", "app")
+    if board_type in PLATFORMS:
+        rows = conn.execute(
+            "SELECT * FROM snapshots WHERE snapshot_date = ? AND board_type = ?",
+            (target_date, board_type),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM snapshots WHERE snapshot_date = ?", (target_date,)
+        ).fetchall()
+
+    prev_map = {}
+    if prev_date:
+        q = (
+            "SELECT * FROM snapshots WHERE snapshot_date = ? AND board_type = ? ORDER BY heat DESC"
+            if board_type in PLATFORMS
+            else "SELECT * FROM snapshots WHERE snapshot_date = ? ORDER BY heat DESC"
+        )
+        args = (prev_date, board_type) if board_type in PLATFORMS else (prev_date,)
+        for idx, pr in enumerate(conn.execute(q, args).fetchall()):
+            prev_map[pr["game_id"]] = {"rank": idx + 1, "row": pr}
+
+    hist_dates = list(reversed(dates[date_idx : date_idx + 7]))
+    trend_map = {}
+    if hist_dates:
+        ph = ",".join("?" for _ in hist_dates)
+        h_rows = conn.execute(
+            f"SELECT snapshot_date, game_id, heat FROM snapshots WHERE snapshot_date IN ({ph})",
+            hist_dates,
+        ).fetchall()
+        by_gd = {}
+        for hr in h_rows:
+            by_gd.setdefault(hr["game_id"], {})[hr["snapshot_date"]] = hr["heat"]
+        for gid, dmap in by_gd.items():
+            vals = [dmap.get(d) for d in hist_dates if d in dmap]
+            trend_map[gid] = [vals[0], vals[0]] if len(vals) == 1 else vals
+
+    items = []
+    for r in rows:
+        gid = r["game_id"]
+        try:
+            tags = json.loads(r["tags_json"] or "[]")
+        except Exception:
+            tags = []
+        try:
+            traffic = json.loads(r["traffic_json"] or '{"feed":55,"creator":30,"live":15}')
+        except Exception:
+            traffic = {"feed": 55, "creator": 30, "live": 15}
+
+        active_c = r["active_creatives"]
+        new_c = r["new_creatives_7d"]
+        growth = r["creative_growth"]
+        is_new = False
+        if prev_date:
+            if gid not in prev_map:
+                is_new = True
+            else:
+                pa = prev_map[gid]["row"]["active_creatives"]
+                if pa > 0 and active_c != pa:
+                    diff = active_c - pa
+                    growth = round((diff / pa) * 100)
+                    if new_c == 0 and diff > 0:
+                        new_c = diff
+
+        cat_out, cycle, grade, _ = classify_game(
+            r["board_type"], r["name"], r["category"], r["summary"] if "summary" in r.keys() else "", r["launch_days"],
+            developer=r["developer"],
+        )
+        items.append(
+            {
+                "id": gid,
+                "type": r["board_type"],
+                "name": r["name"],
+                "category": cat_out,
+                "developer": r["developer"],
+                "tags": tags,
+                "monetization": r["monetization"],
+                "launchDays": r["launch_days"],
+                "stage": r["stage"],
+                "cloneCycle": cycle,
+                "cloneGrade": grade,
+                "heat": r["heat"],
+                "plays": r["plays"],
+                "activeCreatives": active_c,
+                "newCreatives7d": new_c,
+                "creativeGrowth": growth,
+                "traffic": traffic,
+                "creativeType": r["creative_type"] or "真实追踪数据",
+                "hook": r["hook"] or "待补充拆解",
+                "iconUrl": r["icon_url"] if "icon_url" in r.keys() else "",
+                "storeUrl": r["store_url"] if "store_url" in r.keys() else "",
+                "summary": r["summary"] if "summary" in r.keys() else "",
+                "creatives": [],
+                "trend": trend_map.get(gid, [r["heat"], r["heat"]]),
+                "isNew": is_new or r["launch_days"] <= 30,
+                "desc": (r["summary"] if "summary" in r.keys() and r["summary"] else f"本地真实追踪数据 · 快照日期 {target_date}"),
+            }
+        )
+
+    if board_type == "rising":
+        items.sort(key=lambda x: (x["creativeGrowth"], x["heat"]), reverse=True)
+    else:
+        items.sort(key=lambda x: x["heat"], reverse=True)
+
+    for idx, item in enumerate(items):
+        item["rank"] = idx + 1
+        item["change"] = prev_map[item["id"]]["rank"] - item["rank"] if (prev_date and item["id"] in prev_map) else 0
+
+    return {
+        "empty": False,
+        "mock": False,
+        "real": True,
+        "snapshotDate": target_date,
+        "prevDate": prev_date,
+        "availableDates": dates,
+        "updatedAt": datetime.now().isoformat(),
+        "list": items,
+    }
+
+
+def upsert_items(conn, snapshot_date, board_type, items):
+    now = datetime.now().isoformat()
+    count = 0
+    for it in items:
+        name = str(it.get("name", "")).strip()
+        if not name:
+            continue
+        btype = it.get("type") or board_type or "mini"
+        gid = it.get("id") or f"{btype}_{name}"
+        tags = it.get("tags") if isinstance(it.get("tags"), list) else []
+        traffic = it.get("traffic") if isinstance(it.get("traffic"), dict) else {"feed": 55, "creator": 30, "live": 15}
+        conn.execute(
+            """
+            INSERT INTO snapshots (
+                snapshot_date, game_id, board_type, name, category, developer,
+                monetization, stage, launch_days, heat, plays, active_creatives,
+                new_creatives_7d, creative_growth, creative_type, hook,
+                tags_json, traffic_json, icon_url, store_url, summary, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(snapshot_date, game_id) DO UPDATE SET
+                board_type=excluded.board_type, name=excluded.name, category=excluded.category,
+                developer=excluded.developer, monetization=excluded.monetization, stage=excluded.stage,
+                launch_days=excluded.launch_days, heat=excluded.heat, plays=excluded.plays,
+                active_creatives=excluded.active_creatives, new_creatives_7d=excluded.new_creatives_7d,
+                creative_growth=excluded.creative_growth, creative_type=excluded.creative_type,
+                hook=excluded.hook, tags_json=excluded.tags_json, traffic_json=excluded.traffic_json,
+                icon_url=excluded.icon_url, store_url=excluded.store_url, summary=excluded.summary,
+                updated_at=excluded.updated_at
+            """,
+            (
+                snapshot_date, gid, btype, name,
+                str(it.get("category") or "未分类"),
+                str(it.get("developer") or "未知厂商"),
+                str(it.get("monetization") or "IAA"),
+                str(it.get("stage") or "起量期"),
+                int(it.get("launchDays") or 15),
+                int(it.get("heat") or 100),
+                int(it.get("plays") or 0),
+                int(it.get("activeCreatives") or 0),
+                int(it.get("newCreatives7d") or 0),
+                int(it.get("creativeGrowth") or 0),
+                str(it.get("creativeType") or ""),
+                str(it.get("hook") or ""),
+                json.dumps(tags, ensure_ascii=False),
+                json.dumps(traffic, ensure_ascii=False),
+                str(it.get("iconUrl") or ""),
+                str(it.get("storeUrl") or ""),
+                str(it.get("summary") or ""),
+                now,
+            ),
+        )
+        count += 1
+    conn.commit()
+    return count
+
+
+def serialize_project(conn, row):
+    pid = row["project_id"]
+    files = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM project_files WHERE project_id = ? ORDER BY created_at DESC", (pid,)
+        ).fetchall()
+    ]
+    def jload(s, fb):
+        try:
+            return json.loads(s) if s else fb
+        except Exception:
+            return fb
+
+    return {
+        "projectId": pid,
+        "gameId": row["game_id"],
+        "name": row["name"],
+        "category": row["category"],
+        "monetization": row["monetization"],
+        "cloneCycle": row["clone_cycle"],
+        "cloneGrade": row["clone_grade"],
+        "stageIdx": row["stage_idx"],
+        "status": row["status"],
+        "reskinTheme": row["reskin_theme"],
+        "gameplayNotes": row["gameplay_notes"],
+        "adPoints": row["ad_points"],
+        "captureLinks": jload(row["capture_links_json"], []),
+        "aiResult": jload(row["ai_result_json"], {}),
+        "checklist": jload(row["checklist_json"], DEFAULT_UNITY_CHECKLIST),
+        "publishLogs": jload(row["publish_logs_json"], []),
+        "uaPlan": jload(row["ua_plan_json"], {}),
+        "files": files,
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def call_llm(provider, settings, prompt, image_paths=None):
+    if provider == "gemini":
+        key = settings.get("gemini_key", "").strip()
+        model = settings.get("gemini_model", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        if not key:
+            raise ValueError("未配置 Gemini API Key，请先点击左下角「AI 模型配置」填写，或使用零成本 Prompt 复制模式。")
+        parts = [{"text": prompt}]
+        for p in (image_paths or [])[:4]:
+            if os.path.isfile(p):
+                with open(p, "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode("ascii")
+                ext = os.path.splitext(p)[1].lower()
+                mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/webp" if ext == ".webp" else "image/png"
+                parts.append({"inline_data": {"mime_type": mime, "data": b64}})
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        payload = json.dumps({"contents": [{"parts": parts}]}).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["candidates"][0]["content"]["parts"][0]["text"]
+    else:
+        key = settings.get("llm_key", "").strip()
+        base = settings.get("llm_base", "https://api.deepseek.com/v1").rstrip("/")
+        model = settings.get("llm_model", "deepseek-chat").strip() or "deepseek-chat"
+        if not key:
+            raise ValueError("未配置 DeepSeek/OpenAI 兼容 API Key，请先点击左下角「AI 模型配置」填写，或使用零成本 Prompt 复制模式。")
+        url = f"{base}/chat/completions"
+        payload = json.dumps(
+            {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "你是资深抖音小游戏制作人与 Unity WebGL 主程，擅长快速复刻、差异化换皮和买量吸量设计。请用清晰简洁的中文回答。"},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.6,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"]
+
+
+def run_live_sync(conn):
+    date_str = datetime.now().strftime("%Y-%m-%d")
+    results, errors = {}, []
+    jobs = [
+        ("appstore", lambda: fetch_apple_cn_chart("free", 50)),
+        ("steam", fetch_steam_chart),
+        ("googleplay", lambda: fetch_google_play_featured("US")),
+        ("douyin", lambda: fetch_gravity_rank("douyin")),
+        ("wechat", lambda: fetch_gravity_rank("wechat")),
+    ]
+    for plat, fn in jobs:
+        try:
+            results[plat] = upsert_items(conn, date_str, plat, fn())
+        except Exception as ex:
+            errors.append(f"{plat}: {ex}")
+    total = sum(results.values())
+    return {"ok": total > 0, "date": date_str, "counts": results, "total": total, "errors": errors}
+
+
+CLOUD_CFG_PATH = os.path.join(DATA_DIR, "cloud.json")
+
+
+def load_cloud_cfg():
+    try:
+        with open(CLOUD_CFG_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"repo": "", "branch": "main"}
+
+
+def save_cloud_cfg(cfg):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(CLOUD_CFG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False)
+
+
+def run_cloud_sync(conn):
+    """从 GitHub 仓库的 history/ 目录拉取云端每日快照，补进本地数据库（只补本地没有的日期）。"""
+    cfg = load_cloud_cfg()
+    repo = str(cfg.get("repo") or "").strip().strip("/")
+    branch = str(cfg.get("branch") or "main").strip() or "main"
+    if not repo:
+        return {"ok": False, "error": "还没配置云端仓库", "imported": []}
+    api = f"https://api.github.com/repos/{repo}/contents/history?ref={branch}"
+    req = urllib.request.Request(api, headers={"User-Agent": "aixing-assistant", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        files = json.loads(resp.read().decode("utf-8"))
+    local_dates = set(list_dates(conn))
+    imported = []
+    for f in sorted(files, key=lambda x: x.get("name", "")):
+        name = f.get("name", "")
+        if not re.match(r"^\d{4}-\d{2}-\d{2}\.json$", name):
+            continue
+        date_str = name[:10]
+        if date_str in local_dates:
+            continue
+        raw_req = urllib.request.Request(f["download_url"], headers={"User-Agent": "aixing-assistant"})
+        with urllib.request.urlopen(raw_req, timeout=30) as r2:
+            snap = json.loads(r2.read().decode("utf-8"))
+        total = 0
+        for plat, items in (snap.get("boards") or {}).items():
+            total += upsert_items(conn, date_str, plat, items or [])
+        imported.append({"date": date_str, "count": total})
+    return {"ok": True, "repo": repo, "imported": imported, "cloudDays": len([x for x in files if x.get("name", "").endswith(".json")])}
+
+
+def auto_sync_loop():
+    """后台自动同步：启动时先补云端历史，再拉今天的实时榜；之后每 6 小时重复。"""
+    while True:
+        try:
+            with get_conn() as conn:
+                if load_cloud_cfg().get("repo"):
+                    try:
+                        cr = run_cloud_sync(conn)
+                        if cr.get("imported"):
+                            print(f"[云端同步] 补入 {len(cr['imported'])} 天：{cr['imported']}", flush=True)
+                    except Exception as ex:
+                        print(f"[云端同步] 失败: {ex}", flush=True)
+                today = datetime.now().strftime("%Y-%m-%d")
+                has_today = conn.execute(
+                    "SELECT count(DISTINCT board_type) FROM snapshots WHERE snapshot_date = ? AND board_type IN ('douyin','wechat','googleplay')",
+                    (today,),
+                ).fetchone()[0] >= 3
+                if not has_today:
+                    r = run_live_sync(conn)
+                    print(f"[自动同步] {r['date']} 共 {r['total']} 条 {r['counts']} {r['errors'] or ''}", flush=True)
+        except Exception as ex:
+            print(f"[自动同步] 失败: {ex}", flush=True)
+        time.sleep(6 * 3600)
+
+
+class AppHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=ROOT_DIR, **kwargs)
+
+    def send_json(self, payload, status=200, cors=False):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/"):
+            return super().do_GET()
+
+        qs = parse_qs(parsed.query)
+        try:
+            with get_conn() as conn:
+                if parsed.path == "/api/status":
+                    dates = list_dates(conn)
+                    pcnt = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
+                    return self.send_json({"ok": True, "dates": dates, "hasData": len(dates) > 0, "projectCount": pcnt, "cloudRepo": load_cloud_cfg().get("repo", "")})
+
+                if parsed.path == "/api/rankings":
+                    btype = (qs.get("type") or ["mini"])[0]
+                    req_date = (qs.get("date") or [""])[0]
+                    return self.send_json(build_rankings(conn, btype, req_date))
+
+                if parsed.path == "/api/meta":
+                    w = [r["game_id"] for r in conn.execute("SELECT game_id FROM watchlist").fetchall()]
+                    n = {r["game_id"]: r["content"] for r in conn.execute("SELECT game_id, content FROM notes").fetchall()}
+                    c_map = {}
+                    for r in conn.execute("SELECT * FROM custom_creatives ORDER BY created_at DESC").fetchall():
+                        c_map.setdefault(r["game_id"], []).append(
+                            {"cid": r["cid"], "copy": r["copy"], "url": r["url"], "hook": r["hook"], "style": r["style"], "format": r["format"]}
+                        )
+                    return self.send_json({"watchlist": w, "notes": n, "creatives": c_map})
+
+                if parsed.path == "/api/projects":
+                    rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
+                    return self.send_json({"projects": [serialize_project(conn, r) for r in rows]})
+
+                if parsed.path == "/api/ai/settings":
+                    r = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+                    if not r:
+                        return self.send_json({
+                            "geminiModel": "gemini-2.5-flash",
+                            "llmBase": "https://api.deepseek.com/v1",
+                            "llmModel": "deepseek-chat",
+                            "hasGeminiKey": False,
+                            "hasLlmKey": False,
+                        })
+                    return self.send_json({
+                        "geminiModel": r["gemini_model"],
+                        "llmBase": r["llm_base"],
+                        "llmModel": r["llm_model"],
+                        "hasGeminiKey": bool(r["gemini_key"]),
+                        "hasLlmKey": bool(r["llm_key"]),
+                    })
+
+            return self.send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/"):
+            return self.send_json({"error": "Method not allowed"}, 405)
+        try:
+            body = self.read_json()
+            with get_conn() as conn:
+                if parsed.path in ("/api/snapshots/import", "/api/sync/browser"):
+                    date_str = str(body.get("date") or datetime.now().strftime("%Y-%m-%d"))[:10]
+                    btype = str(body.get("boardType") or "mini")
+                    cnt = upsert_items(conn, date_str, btype, body.get("items") or [])
+                    return self.send_json({"ok": True, "count": cnt, "date": date_str}, cors=True)
+
+                if parsed.path == "/api/sync/live":
+                    return self.send_json(run_live_sync(conn))
+
+                if parsed.path == "/api/sync/cloud":
+                    try:
+                        return self.send_json(run_cloud_sync(conn))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex), "imported": []}, 400)
+
+                if parsed.path == "/api/cloud/config":
+                    repo = str(body.get("repo") or "").strip()
+                    repo = re.sub(r"^https?://github\.com/", "", repo).strip("/").removesuffix(".git")
+                    save_cloud_cfg({"repo": repo, "branch": str(body.get("branch") or "main")})
+                    return self.send_json({"ok": True, "repo": repo})
+
+                if parsed.path == "/api/games":
+                    date_str = str(body.get("date") or datetime.now().strftime("%Y-%m-%d"))[:10]
+                    cnt = upsert_items(conn, date_str, str(body.get("type") or "mini"), [body])
+                    return self.send_json({"ok": True, "count": cnt, "date": date_str})
+
+                if parsed.path == "/api/projects":
+                    pid = f"p_{int(time.time() * 1000)}"
+                    now = datetime.now().isoformat()
+                    name = str(body.get("name") or "未命名复刻项目").strip()
+                    hook = str(body.get("hook") or "")
+                    ua_default = {
+                        "cpi": 1.8, "ecpm": 45, "ipu": 8, "d1": 35, "d7": 12,
+                        "scriptHook": hook or "前3秒强爽感/失败反转画面",
+                        "storyboard": "",
+                        "logs": [],
+                    }
+                    conn.execute(
+                        """
+                        INSERT INTO projects (
+                            project_id, game_id, name, category, monetization, clone_cycle, clone_grade,
+                            stage_idx, status, reskin_theme, gameplay_notes, ad_points,
+                            capture_links_json, ai_result_json, checklist_json, publish_logs_json,
+                            ua_plan_json, created_at, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            pid, str(body.get("gameId") or ""), name,
+                            str(body.get("category") or "轻度休闲"),
+                            str(body.get("monetization") or "IAA"),
+                            str(body.get("cloneCycle") or "1-2周"),
+                            str(body.get("cloneGrade") or "A"),
+                            2, "体验采集", "",
+                            str(body.get("gameplayNotes") or hook),
+                            "激励视频：复活 / 撤回 / 翻倍奖励 / 解锁槽位",
+                            json.dumps(body.get("captureLinks") or [], ensure_ascii=False),
+                            json.dumps({}, ensure_ascii=False),
+                            json.dumps(DEFAULT_UNITY_CHECKLIST, ensure_ascii=False),
+                            json.dumps([], ensure_ascii=False),
+                            json.dumps(ua_default, ensure_ascii=False),
+                            now, now,
+                        ),
+                    )
+                    conn.commit()
+                    row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                    return self.send_json({"ok": True, "project": serialize_project(conn, row)})
+
+                m_up = re.match(r"^/api/projects/([^/]+)/upload$", parsed.path)
+                if m_up:
+                    pid = m_up.group(1)
+                    data_url = str(body.get("dataUrl") or "")
+                    if "," not in data_url:
+                        return self.send_json({"error": "无效的文件内容"}, 400)
+                    header, b64 = data_url.split(",", 1)
+                    mime = header.split(";")[0].replace("data:", "") or "image/png"
+                    raw = base64.b64decode(b64)
+                    safe_name = re.sub(r"[^a-zA-Z0-9._\u4e00-\u9fa5-]", "_", str(body.get("filename") or "shot.png"))
+                    fid = f"f_{int(time.time() * 1000)}"
+                    pdir = os.path.join(UPLOAD_DIR, pid)
+                    os.makedirs(pdir, exist_ok=True)
+                    disk_name = f"{fid}_{safe_name}"
+                    disk_path = os.path.join(pdir, disk_name)
+                    with open(disk_path, "wb") as f:
+                        f.write(raw)
+                    rel = f"data/uploads/{pid}/{disk_name}"
+                    conn.execute(
+                        "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                        (fid, pid, safe_name, mime, rel, str(body.get("note") or ""), datetime.now().isoformat()),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True, "file": {"file_id": fid, "filename": safe_name, "mime": mime, "rel_path": rel, "note": str(body.get("note") or "")}})
+
+                if parsed.path == "/api/ai/analyze":
+                    provider = str(body.get("provider") or "llm")
+                    prompt = str(body.get("prompt") or "")
+                    pid = str(body.get("projectId") or "")
+                    r = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+                    settings = dict(r) if r else {}
+                    img_paths = []
+                    if provider == "gemini" and pid:
+                        frows = conn.execute(
+                            "SELECT rel_path, mime FROM project_files WHERE project_id = ? ORDER BY created_at DESC LIMIT 4",
+                            (pid,),
+                        ).fetchall()
+                        for fr in frows:
+                            if str(fr["mime"]).startswith("image/"):
+                                img_paths.append(os.path.join(ROOT_DIR, fr["rel_path"]))
+                    try:
+                        text = call_llm(provider, settings, prompt, img_paths)
+                        return self.send_json({"ok": True, "text": text})
+                    except urllib.error.HTTPError as he:
+                        detail = he.read().decode("utf-8", errors="ignore")[:300]
+                        return self.send_json({"ok": False, "error": f"模型接口返回 {he.code}: {detail}"}, 400)
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
+
+                if parsed.path == "/api/meta/creatives":
+                    cid = body.get("cid") or f"u_{int(time.time() * 1000)}"
+                    conn.execute(
+                        "INSERT OR REPLACE INTO custom_creatives (cid, game_id, copy, url, hook, style, format, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                        (cid, str(body.get("gameId") or ""), str(body.get("copy") or ""), str(body.get("url") or ""),
+                         str(body.get("hook") or ""), str(body.get("style") or "团队录入"), str(body.get("format") or "真实素材"), datetime.now().isoformat()),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True, "cid": cid})
+
+            return self.send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+    def do_PUT(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/"):
+            return self.send_json({"error": "Method not allowed"}, 405)
+        try:
+            body = self.read_json()
+            with get_conn() as conn:
+                m_proj = re.match(r"^/api/projects/([^/]+)$", parsed.path)
+                if m_proj:
+                    pid = m_proj.group(1)
+                    row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                    if not row:
+                        return self.send_json({"error": "项目不存在"}, 404)
+                    now = datetime.now().isoformat()
+                    conn.execute(
+                        """
+                        UPDATE projects SET
+                            stage_idx=?, status=?, reskin_theme=?, gameplay_notes=?, ad_points=?,
+                            capture_links_json=?, ai_result_json=?, checklist_json=?, publish_logs_json=?,
+                            ua_plan_json=?, updated_at=?
+                        WHERE project_id=?
+                        """,
+                        (
+                            int(body.get("stageIdx", row["stage_idx"])),
+                            str(body.get("status", row["status"])),
+                            str(body.get("reskinTheme", row["reskin_theme"])),
+                            str(body.get("gameplayNotes", row["gameplay_notes"])),
+                            str(body.get("adPoints", row["ad_points"])),
+                            json.dumps(body["captureLinks"], ensure_ascii=False) if "captureLinks" in body else row["capture_links_json"],
+                            json.dumps(body["aiResult"], ensure_ascii=False) if "aiResult" in body else row["ai_result_json"],
+                            json.dumps(body["checklist"], ensure_ascii=False) if "checklist" in body else row["checklist_json"],
+                            json.dumps(body["publishLogs"], ensure_ascii=False) if "publishLogs" in body else row["publish_logs_json"],
+                            json.dumps(body["uaPlan"], ensure_ascii=False) if "uaPlan" in body else row["ua_plan_json"],
+                            now, pid,
+                        ),
+                    )
+                    conn.commit()
+                    updated = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                    return self.send_json({"ok": True, "project": serialize_project(conn, updated)})
+
+                if parsed.path == "/api/ai/settings":
+                    cur = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+                    gkey = body.get("geminiKey") if body.get("geminiKey") else (cur["gemini_key"] if cur else "")
+                    lkey = body.get("llmKey") if body.get("llmKey") else (cur["llm_key"] if cur else "")
+                    conn.execute(
+                        """
+                        INSERT INTO ai_settings (id, gemini_key, gemini_model, llm_base, llm_key, llm_model, updated_at)
+                        VALUES (1,?,?,?,?,?,?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            gemini_key=excluded.gemini_key, gemini_model=excluded.gemini_model,
+                            llm_base=excluded.llm_base, llm_key=excluded.llm_key,
+                            llm_model=excluded.llm_model, updated_at=excluded.updated_at
+                        """,
+                        (
+                            gkey,
+                            str(body.get("geminiModel") or "gemini-2.5-flash"),
+                            str(body.get("llmBase") or "https://api.deepseek.com/v1"),
+                            lkey,
+                            str(body.get("llmModel") or "deepseek-chat"),
+                            datetime.now().isoformat(),
+                        ),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+                if parsed.path == "/api/meta/watchlist":
+                    gid = str(body.get("gameId") or "")
+                    if body.get("starred"):
+                        conn.execute("INSERT OR IGNORE INTO watchlist (game_id, created_at) VALUES (?,?)", (gid, datetime.now().isoformat()))
+                    else:
+                        conn.execute("DELETE FROM watchlist WHERE game_id = ?", (gid,))
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+                if parsed.path == "/api/meta/note":
+                    conn.execute(
+                        "INSERT INTO notes (game_id, content, updated_at) VALUES (?,?,?) ON CONFLICT(game_id) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at",
+                        (str(body.get("gameId") or ""), str(body.get("note") or ""), datetime.now().isoformat()),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+            return self.send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        try:
+            with get_conn() as conn:
+                m_proj = re.match(r"^/api/projects/([^/]+)$", parsed.path)
+                if m_proj:
+                    pid = m_proj.group(1)
+                    conn.execute("DELETE FROM projects WHERE project_id = ?", (pid,))
+                    conn.execute("DELETE FROM project_files WHERE project_id = ?", (pid,))
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+                m_f = re.match(r"^/api/projects/([^/]+)/files$", parsed.path)
+                if m_f:
+                    fid = (qs.get("fid") or [""])[0]
+                    row = conn.execute("SELECT rel_path FROM project_files WHERE file_id = ?", (fid,)).fetchone()
+                    if row:
+                        p = os.path.join(ROOT_DIR, row["rel_path"])
+                        if os.path.isfile(p):
+                            try:
+                                os.remove(p)
+                            except OSError:
+                                pass
+                    conn.execute("DELETE FROM project_files WHERE file_id = ?", (fid,))
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+                if parsed.path == "/api/meta/creatives":
+                    conn.execute("DELETE FROM custom_creatives WHERE cid = ?", ((qs.get("cid") or [""])[0],))
+                    conn.commit()
+                    return self.send_json({"ok": True})
+
+                if parsed.path == "/api/snapshots":
+                    conn.execute("DELETE FROM snapshots WHERE snapshot_date = ?", ((qs.get("date") or [""])[0],))
+                    conn.commit()
+                    return self.send_json({"ok": True})
+            return self.send_json({"error": "Not found"}, 404)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 500)
+
+
+if __name__ == "__main__":
+    init_db()
+    import threading
+    threading.Thread(target=auto_sync_loop, daemon=True).start()
+    server = ThreadingHTTPServer((HOST, PORT), AppHandler)
+    print(f"艾星游科 · 小游戏运营助手已启动: http://{HOST}:{PORT}/ (数据库: {DB_PATH})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n服务已停止")
+        sys.exit(0)

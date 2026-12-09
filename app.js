@@ -1,0 +1,990 @@
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (n) => (n >= 1e8 ? (n / 1e8).toFixed(2) + "亿" : n >= 1e4 ? (n / 1e4).toFixed(1) + "万" : String(n ?? 0));
+  const douyinUrl = (name) => `https://www.douyin.com/search/${encodeURIComponent(name)}`;
+  const ccUrl = (name) => `https://cc.oceanengine.com/inspiration/creative-radar/video?keyword=${encodeURIComponent(name)}`;
+
+  const PALETTE = [
+    ["#fe2c55", "#ff7a45"], ["#25f4ee", "#3a7bd5"], ["#a855f7", "#ec4899"],
+    ["#f59e0b", "#ef4444"], ["#10b981", "#06b6d4"], ["#6366f1", "#8b5cf6"],
+  ];
+
+  const PLATFORM_INFO = {
+    appstore: { label: "App Store", auto: true, url: "https://apps.apple.com/cn/charts/iphone/games/6014", tip: "点击右上角「🔄 拉取今日真实榜单」即可自动更新中国区免费游戏榜 Top 50。" },
+    steam: { label: "Steam", auto: true, url: "https://store.steampowered.com/charts/topselling/CN", tip: "点击右上角「🔄 拉取今日真实榜单」即可自动拉取 Steam 热销榜与热门新品。" },
+    googleplay: { label: "Google Play 首页推荐", auto: true, url: "https://play.google.com/store/games?hl=zh-CN&gl=US", tip: "点击右上角「🔄 拉取今日真实榜单」，自动同步 Google Play 美区游戏首页推荐位（编辑精选，非下载量排行）。" },
+    douyin: { label: "抖音小游戏", auto: true, url: "https://rank.gravity-engine.com/douyin/day/", tip: "点击右上角「🔄 拉取今日真实榜单」（后台也会每 6 小时自动拉），自动同步抖音小游戏热门榜 / 畅销榜 / 新游榜。" },
+    wechat: { label: "微信小游戏", auto: true, url: "https://rank.gravity-engine.com/wechat/day/", tip: "点击右上角「🔄 拉取今日真实榜单」（后台也会每 6 小时自动拉），自动同步微信小游戏人气榜 / 畅销榜 / 畅玩榜。" },
+    tiktok: { label: "TikTok", auto: false, url: "https://ads.tiktok.com/business/creativecenter/inspiration/topads/pc/en", tip: "打开 TikTok Creative Center（海外爆款广告榜），用「⚡ 浏览器采集助手」一键同步或导入 CSV。" },
+  };
+
+  const state = {
+    page: 1,
+    type: "appstore",
+    period: "day",
+    snapshotDate: "",
+    data: null,
+    keyword: "",
+    cloneCycle: "",
+    cloneGrade: "",
+    monetization: "",
+    sortBy: "rank",
+    projects: [],
+    activeProjectId: localStorage.getItem("dy_active_proj") || "",
+    aiMod: "core",
+  };
+
+  function iconHtml(name, iconUrl = "", isWide = false) {
+    if (iconUrl) {
+      return `<div class="icon ${isWide ? "wide" : ""}"><img src="${esc(iconUrl)}" alt="${esc(name)}" loading="lazy" /></div>`;
+    }
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const [a, b] = PALETTE[h % PALETTE.length];
+    return `<div class="icon" style="background:linear-gradient(135deg,${a},${b})">${esc(name[0] || "游")}</div>`;
+  }
+
+  function coverGrad(name) {
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const [a, b] = PALETTE[h % PALETTE.length];
+    return `linear-gradient(135deg,${a}bb,${b}66,#15151f)`;
+  }
+
+  function spark(values, w = 92, h = 28) {
+    const arr = values && values.length ? values : [1, 1];
+    const min = Math.min(...arr), max = Math.max(...arr), span = max - min || 1;
+    const pts = arr.map((v, i) => [(i / (arr.length - 1 || 1)) * w, h - 3 - ((v - min) / span) * (h - 6)]);
+    const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + "," + p[1].toFixed(1)).join("");
+    const color = arr[arr.length - 1] >= arr[0] ? "#fe2c55" : "#2ecc71";
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  }
+
+  function activeProject() {
+    return state.projects.find((p) => p.projectId === state.activeProjectId) || null;
+  }
+
+  // ==================== 导航与项目切换 ====================
+  function gotoPage(n) {
+    state.page = Number(n);
+    document.querySelectorAll("#stepNav button").forEach((b) => b.classList.toggle("active", Number(b.dataset.page) === state.page));
+    document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${state.page}`));
+    renderActiveStage();
+  }
+
+  function renderProjectSidebar() {
+    $("#projCount").textContent = state.projects.length;
+    $("#kpiProjects").textContent = state.projects.length;
+    const sel = $("#projectSelect");
+    if (!state.projects.length) {
+      sel.innerHTML = `<option value="">暂无复刻项目</option>`;
+      $("#projMeta").textContent = "请在第 1 页挑一款爆款点击「发起复刻」";
+      $("#btnDelProj").hidden = true;
+      return;
+    }
+    if (!activeProject()) {
+      state.activeProjectId = state.projects[0].projectId;
+      localStorage.setItem("dy_active_proj", state.activeProjectId);
+    }
+    sel.innerHTML = state.projects
+      .map((p) => `<option value="${esc(p.projectId)}">${esc(p.name)} (${esc(p.cloneCycle)})</option>`)
+      .join("");
+    sel.value = state.activeProjectId;
+    const p = activeProject();
+    $("#projMeta").textContent = `${p.category} · ${p.monetization} · ${p.cloneGrade}级推荐 · 当前第 ${p.stageIdx} 步`;
+    $("#btnDelProj").hidden = false;
+  }
+
+  async function refreshProjects(selectId = null) {
+    state.projects = await DataSource.listProjects();
+    if (selectId) {
+      state.activeProjectId = selectId;
+      localStorage.setItem("dy_active_proj", selectId);
+    }
+    renderProjectSidebar();
+    renderActiveStage();
+  }
+
+  function renderActiveStage() {
+    if (state.page === 2) renderPage2();
+    if (state.page === 3) renderPage3();
+    if (state.page === 4) renderPage4();
+    if (state.page === 5) renderPage5();
+  }
+
+  // ==================== 第 1 页：爆款选品 ====================
+  function filteredGames() {
+    const kw = state.keyword.trim().toLowerCase();
+    let list = (state.data?.list || []).filter((g) => {
+      if (state.cloneCycle && g.cloneCycle !== state.cloneCycle) return false;
+      if (state.cloneGrade && g.cloneGrade !== state.cloneGrade) return false;
+      if (state.monetization && g.monetization !== state.monetization) return false;
+      if (!kw) return true;
+      return [g.name, g.developer, g.category, g.hook, g.monetization, ...(g.tags || [])].join(" ").toLowerCase().includes(kw);
+    });
+    if (state.sortBy !== "rank") {
+      list = [...list].sort((a, b) => (state.sortBy === "launchDays" ? a.launchDays - b.launchDays : (b[state.sortBy] || 0) - (a[state.sortBy] || 0)));
+    }
+    return list;
+  }
+
+  function renderPage1() {
+    const list = filteredGames();
+    $("#kpiTotal").textContent = list.length;
+    $("#kpiRecommend").textContent = list.filter((g) => g.cloneGrade === "S" || g.cloneGrade === "A").length + " 款";
+    $("#kpiFast").textContent = list.filter((g) => g.cloneCycle === "1-2周").length + " 款";
+    $("#kpiProjects").textContent = state.projects.length;
+
+    if (state.type === "creatives") {
+      $("#listWrap").hidden = true;
+      const wall = $("#creativeWall");
+      const cards = list.flatMap((g) => (g.creatives || []).map((c) => ({ ...c, game: g }))).slice(0, 30);
+      wall.innerHTML = cards
+        .map(
+          (c) => `<article class="c-card">
+            <div class="c-cover" style="background:${coverGrad(c.gameName)}" data-clone-id="${esc(c.gameId)}">
+              <div class="c-cover-top"><span class="c-badge">${esc(c.style)}</span><span class="c-badge">${esc(c.duration)}</span></div>
+              <div class="c-play">▶</div>
+              <div class="c-cover-bot"><span>${esc(c.cta)}</span><span>投${c.days}天 · CTR ${esc(c.ctr)}</span></div>
+            </div>
+            <div class="c-body">
+              <div style="display:flex;justify-content:space-between;font-size:12px"><b>${esc(c.gameName)}</b><span class="pill ${(c.game.cloneGrade || "a").toLowerCase()}">${esc(c.game.cloneGrade)}级 · ${esc(c.game.cloneCycle)}</span></div>
+              <div class="c-copy">${esc(c.copy)}</div>
+              <div class="c-hook">钩子：${esc(c.hook)}</div>
+              <div class="c-links">
+                <a class="ext-btn" href="${douyinUrl(c.gameName)}" target="_blank" rel="noopener">♪ 抖音</a>
+                <a class="ext-btn" href="${ccUrl(c.gameName)}" target="_blank" rel="noopener">🎯 巨量</a>
+                <button class="ext-btn" style="color:var(--cyan)" data-clone-id="${esc(c.gameId)}">🚀 复刻</button>
+              </div>
+            </div>
+          </article>`
+        )
+        .join("");
+      wall.hidden = false;
+      return;
+    }
+
+    $("#creativeWall").hidden = true;
+    $("#listWrap").hidden = false;
+
+    $("#list").innerHTML = list
+      .map((g, i) => {
+        const gCls = (g.cloneGrade || "B").toLowerCase();
+        const mCls = g.monetization === "IAA" ? "iaa" : g.monetization === "IAP" ? "iap" : "mix";
+        const growthCls = g.creativeGrowth >= 0 ? "up" : "down";
+        const isMini = g.type === "douyin" || g.type === "wechat" || g.type === "googleplay";
+        const uaCol = g.activeCreatives > 0
+          ? `<div class="metric">${fmt(g.activeCreatives)} <span class="${growthCls}" style="font-size:11px">${g.creativeGrowth >= 0 ? "+" : ""}${g.creativeGrowth}%</span><small>7日新增 +${fmt(g.newCreatives7d)}</small></div>`
+          : `<div class="metric"><a href="${douyinUrl(g.name)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--cyan);text-decoration:none;font-size:12px">♪ 查抖音买量视频</a><small>${isMini ? esc((g.tags || []).slice(0, 2).join(" ")) : `上线 ${g.launchDays} 天`}</small></div>`;
+        const pLabel = (PLATFORM_INFO[g.type] || {}).label || "实时榜";
+        const heatCol = g.plays > 0
+          ? `<div class="metric">${fmt(g.heat)}<small>播放 ${fmt(g.plays)}</small></div>`
+          : `<div class="metric">Top #${g.rank}${g.change ? ` <span class="${g.change > 0 ? "up" : "down"}" style="font-size:11px">${g.change > 0 ? "▲" + g.change : "▼" + -g.change}</span>` : ""}<small>${esc(pLabel)}${g.type === "googleplay" ? "" : " 实时榜"}</small></div>`;
+        return `<li class="row" data-detail-id="${esc(g.id)}">
+          <span class="rank ${i < 3 ? "top" : ""}">${i + 1}</span>
+          <div class="game">${iconHtml(g.name, g.iconUrl, g.type === "steam")}
+            <div>
+              <div class="name-line">
+                <span class="name">${esc(g.name)}</span>
+                <span class="pill ${gCls}">${esc(g.cloneGrade || "A")}级 · ${esc(g.cloneCycle || "1-2周")}</span>
+                <span class="pill ${mCls}">${esc(g.monetization)}</span>
+              </div>
+              <div class="tags">
+                <span class="tag">${esc(g.category)}</span>
+                ${isMini ? (g.tags || []).map((t) => `<span class="tag" style="color:var(--cyan)">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
+                <span class="tag">${esc(g.developer)}</span>
+              </div>
+            </div>
+          </div>
+          ${uaCol}
+          ${heatCol}
+          ${spark(g.trend)}
+          <button class="clone-btn" data-clone-id="${esc(g.id)}">🚀 发起复刻 →</button>
+        </li>`;
+      })
+      .join("");
+    const emptyEl = $("#empty");
+    emptyEl.hidden = list.length > 0;
+    if (!list.length) {
+      const info = PLATFORM_INFO[state.type] || { label: state.type, url: "#", tip: "暂无数据" };
+      emptyEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
+        <div style="font-weight:700;color:var(--text)">${esc(info.label)} 榜单暂无本地真实数据</div>
+        <div class="muted-sm" style="max-width:520px">${esc(info.tip)}</div>
+        <div class="head-actions">
+          <a class="tool-btn" href="${esc(info.url)}" target="_blank" rel="noopener">↗ 打开 ${esc(info.label)} 官方/参考榜</a>
+          <button class="tool-btn accent-btn" onclick="document.getElementById('openSyncHelper').click()">📋 粘贴榜单文字入库</button>
+          <button class="tool-btn" onclick="document.getElementById('openAddGame').click()">+ 录入 ${esc(info.label)} 游戏</button>
+        </div>
+      </div>`;
+    }
+  }
+
+  async function startCloneFromGame(g) {
+    const res = await DataSource.createProject({
+      gameId: g.id,
+      name: g.name,
+      category: g.category,
+      monetization: g.monetization,
+      cloneCycle: g.cloneCycle || "1-2周",
+      cloneGrade: g.cloneGrade || "A",
+      hook: g.hook || "",
+      gameplayNotes: `参考爆款：${g.name}（${g.category}/${g.monetization}）\n核心买量钩子：${g.hook || ""}\n主力素材类型：${g.creativeType || ""}`,
+      captureLinks: [{ title: "抖音原视频搜索", url: douyinUrl(g.name) }, { title: "巨量创意参考", url: ccUrl(g.name) }],
+    });
+    if (res && res.project) {
+      await refreshProjects(res.project.projectId);
+      gotoPage(2);
+    }
+  }
+
+  function openGameDetail(id) {
+    const g = (state.data?.list || []).find((x) => x.id === id);
+    if (!g) return;
+    $("#modalBody").innerHTML = `
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px">${iconHtml(g.name, g.iconUrl)}
+        <div><h2>${esc(g.name)}</h2><p class="muted-sm">${esc(g.developer)} · ${esc(g.category)} · ${esc(g.monetization)} · 复刻周期 ${esc(g.cloneCycle)}</p></div>
+      </div>
+      <div class="card" style="background:var(--card2);margin-bottom:12px">
+        <div class="muted-sm" style="margin-bottom:4px">游戏简介 / 买量卖点</div>
+        <div style="font-size:13px;line-height:1.6">${esc(g.summary || g.hook || g.desc)}</div>
+      </div>
+      <div class="form-actions">
+        ${g.storeUrl ? `<a class="tool-btn" href="${esc(g.storeUrl)}" target="_blank" rel="noopener">📱 商店主页</a>` : ""}
+        <a class="tool-btn" href="${douyinUrl(g.name)}" target="_blank" rel="noopener">♪ 抖音看视频</a>
+        <a class="tool-btn" href="${ccUrl(g.name)}" target="_blank" rel="noopener">🎯 巨量创意</a>
+        <button id="modalCloneBtn" class="primary-btn">🚀 发起复刻项目 →</button>
+      </div>`;
+    $("#modal").hidden = false;
+    $("#modalCloneBtn").onclick = () => { $("#modal").hidden = true; startCloneFromGame(g); };
+  }
+
+  // ==================== 第 2 页：体验与采集 ====================
+  function renderPage2() {
+    const p = activeProject();
+    $("#p2Empty").hidden = Boolean(p);
+    $("#p2Content").hidden = !p;
+    if (!p) return;
+
+    $("#p2Title").textContent = p.name;
+    $("#p2Douyin").href = douyinUrl(p.name);
+    $("#p2Cc").href = ccUrl(p.name);
+    $("#p2Reskin").value = p.reskinTheme || "";
+    $("#p2Gameplay").value = p.gameplayNotes || "";
+    $("#p2AdPoints").value = p.adPoints || "";
+    $("#p2SaveHint").textContent = "";
+
+    $("#p2Gallery").innerHTML = (p.files || []).length
+      ? p.files
+          .map(
+            (f) => `<div class="g-item">
+              <a href="/${esc(f.rel_path)}" target="_blank"><img src="/${esc(f.rel_path)}" alt="${esc(f.filename)}" /></a>
+              <button data-del-file="${esc(f.file_id)}" title="删除">×</button>
+            </div>`
+          )
+          .join("")
+      : `<div class="muted-sm" style="grid-column:1/-1;padding:12px 0">暂未上传截图，建议上传 2～4 张试玩界面供 Gemini 视觉拆解。</div>`;
+
+    $("#p2LinkList").innerHTML = (p.captureLinks || [])
+      .map(
+        (l, idx) => `<li>
+          <span>${esc(l.title)} ${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">↗ 打开</a>` : ""}</span>
+          <button class="side-btn danger" style="flex:none;padding:3px 8px" data-del-link="${idx}">删除</button>
+        </li>`
+      )
+      .join("");
+  }
+
+  // ==================== 第 3 页：AI 拆解与 Unity 复刻 ====================
+  const AI_MODS = {
+    core: {
+      desc: "拆解核心循环、手感爽点、难度曲线，并输出可直接导入 Unity 的 JSON 关卡/数值配置表。",
+      buildPrompt: (p) =>
+        `请作为资深抖音小游戏制作人，拆解目标爆款《${p.name}》（分类：${p.category}，变现：${p.monetization}，预计复刻周期：${p.cloneCycle}）。\n` +
+        `【我们的试玩与采集记录】\n换皮方向：${p.reskinTheme || "待定"}\n核心玩法记录：${p.gameplayNotes || "无"}\n观察到的广告点：${p.adPoints || "无"}\n\n` +
+        `请输出：\n1. 核心玩法循环（30秒内爽点节奏与操作反馈）\n2. 前10关难度曲线与卡点设计\n3. 可直接导入 Unity 的 JSON 数值配置表（示例字段）\n4. 1-2周快速出包必须砍掉的非核心功能清单。`,
+    },
+    reskin: {
+      desc: "生成 3 套低成本差异化换皮方案（避开抖音同质化拒审）+ Unity Prefab 与美术资源清单。",
+      buildPrompt: (p) =>
+        `请针对抖音小游戏《${p.name}》（${p.category}，当前意向换皮：${p.reskinTheme || "请推荐"}），结合玩法记录：\n${p.gameplayNotes || "无"}\n\n` +
+        `请输出：\n1. 3 套抖音买量吸量强、且能避开同质化审核的差异化换皮题材方案（含游戏备选名、核心视觉记忆点）\n` +
+        `2. 针对推荐的第 1 套方案，列出最小化美术资源清单（UI界面、核心Prefab/角色/道具、特效音效），方便外包或 AI 生图快速出资产。`,
+    },
+    ads: {
+      desc: "设计高 eCPM、高转化率（IPU ≥ 8）的 IAA 激励视频与侧边栏复访变现方案。",
+      buildPrompt: (p) =>
+        `请为复刻自《${p.name}》的抖音 ${p.monetization} 小游戏设计变现点位表。\n当前记录：${p.adPoints || "无"}\n\n` +
+        `请输出 Markdown 表格，包含：广告触发场景、激励视频/插屏类型、用户痛点心理、预计触发渗透率、防流失保护策略（例如首局不弹插屏、失败第2次引导激励复活等）。`,
+    },
+    unity: {
+      desc: "生成 Unity (C#) 核心状态机脚本骨架、ScriptableObject 数值类及抖音 StarkSDK 广告管理器代码。",
+      buildPrompt: (p) =>
+        `你是资深 Unity WebGL / 抖音小游戏主程。我们要用 Unity (C#) 快速复刻《${p.name}》（换皮方向：${p.reskinTheme || "待定"}）。\n` +
+        `玩法描述：${p.gameplayNotes || "无"}\n广告点位：${p.adPoints || "无"}\n\n` +
+        `请直接输出：\n1. 推荐的 Unity 目录结构与 Scene 层级\n2. 核心游戏主循环 C# 脚本骨架（GameManager.cs + LevelData ScriptableObject）\n3. 抖音小游戏 StarkSDK 激励视频广告管理器封装脚本（DouyinAdManager.cs，含编辑器 Mock 测试模式与回调发奖）\n4. Unity WebGL 导出抖音小游戏时的首包与防闪退关键设置提醒。`,
+    },
+  };
+
+  function renderPage3() {
+    const p = activeProject();
+    $("#p3Empty").hidden = Boolean(p);
+    $("#p3Content").hidden = !p;
+    if (!p) return;
+    $("#p3Title").textContent = p.name;
+    document.querySelectorAll("#aiModuleTabs button").forEach((b) => b.classList.toggle("active", b.dataset.mod === state.aiMod));
+    $("#aiModDesc").textContent = AI_MODS[state.aiMod].desc;
+    $("#aiOutput").value = (p.aiResult && p.aiResult[state.aiMod]) || "";
+    $("#aiStatus").hidden = true;
+    $("#p3SaveHint").textContent = "";
+  }
+
+  // ==================== 第 4 页：Unity 打包与抖音上架 ====================
+  function renderPage4() {
+    const p = activeProject();
+    $("#p4Empty").hidden = Boolean(p);
+    $("#p4Content").hidden = !p;
+    if (!p) return;
+    $("#p4Title").textContent = p.name;
+
+    const list = p.checklist || [];
+    const doneCnt = list.filter((x) => x.done).length;
+    const pct = list.length ? Math.round((doneCnt / list.length) * 100) : 0;
+    $("#p4ProgressText").textContent = `已完成 ${doneCnt}/${list.length} (${pct}%)`;
+    $("#p4ProgressBar").style.width = `${pct}%`;
+
+    const groups = [...new Set(list.map((x) => x.group))];
+    $("#p4Checklist").innerHTML = groups
+      .map(
+        (grp) => `<div class="chk-group">${esc(grp)}</div>` +
+          list
+            .filter((x) => x.group === grp)
+            .map(
+              (item) => `<label class="chk-row ${item.done ? "done" : ""}">
+                <input type="checkbox" data-chk-id="${esc(item.id)}" ${item.done ? "checked" : ""} />
+                <span>${esc(item.text)}</span>
+              </label>`
+            )
+            .join("")
+      )
+      .join("");
+
+    $("#p4LogList").innerHTML = (p.publishLogs || []).length
+      ? p.publishLogs
+          .map(
+            (l, idx) => `<li>
+              <div><b>${esc(l.ver)}</b> <span class="pill ${l.status === "已过审上线" ? "iaa" : l.status === "被驳回需修改" ? "s" : "a"}">${esc(l.status)}</span> <span class="muted-sm">${esc(l.date)}</span><div class="muted-sm" style="margin-top:3px">${esc(l.note || "")}</div></div>
+              <button class="side-btn danger" style="flex:none;padding:3px 8px" data-del-plog="${idx}">删</button>
+            </li>`
+          )
+          .join("")
+      : `<li class="muted-sm">暂无提审记录</li>`;
+  }
+
+  // ==================== 第 5 页：买量投放与复盘 ====================
+  function calcRoi() {
+    const cpi = parseFloat($("#rCpi").value) || 0;
+    const ecpm = parseFloat($("#rEcpm").value) || 0;
+    const ipu = parseFloat($("#rIpu").value) || 0;
+    const d1 = parseFloat($("#rD1").value) || 0;
+    const d7 = parseFloat($("#rD7").value) || 0;
+
+    const d1Arpu = (ecpm / 1000) * ipu;
+    const d1Roi = cpi > 0 ? (d1Arpu / cpi) * 100 : 0;
+    const avgRet = ((d1 + d7) / 2) / 100;
+    const ltv7 = d1Arpu * (1 + 6 * avgRet);
+    const roi7 = cpi > 0 ? (ltv7 / cpi) * 100 : 0;
+    const maxCpi = ltv7 * 0.85;
+
+    let vCls = "bad", vTxt = `❌ 亏损预警：7日预计 ROI ${roi7.toFixed(0)}%，建议将 CPI 压到 ¥${maxCpi.toFixed(2)} 以内或优化素材`;
+    if (roi7 >= 115) { vCls = "good"; vTxt = `✅ 可放量模型：7日预计 ROI ${roi7.toFixed(0)}%，安全出价上限 ¥${maxCpi.toFixed(2)}`; }
+    else if (roi7 >= 85) { vCls = "warn"; vTxt = `⚠️ 接近回本线：7日预计 ROI ${roi7.toFixed(0)}%，建议增加 1-2 个高转化激励点位`; }
+
+    $("#roiResults").innerHTML = `
+      <div class="roi-box"><b>¥${d1Arpu.toFixed(2)}</b><span>首日单用户广告回收 (ARPU)</span></div>
+      <div class="roi-box"><b>${d1Roi.toFixed(0)}%</b><span>首日 ROI</span></div>
+      <div class="roi-box"><b>¥${ltv7.toFixed(2)}</b><span>7日预估 LTV</span></div>
+      <div class="roi-box"><b>${roi7.toFixed(0)}%</b><span>7日预估 ROI</span></div>
+      <div class="roi-verdict ${vCls}">${vTxt}</div>`;
+  }
+
+  function renderPage5() {
+    const p = activeProject();
+    $("#p5Empty").hidden = Boolean(p);
+    $("#p5Content").hidden = !p;
+    if (!p) return;
+    $("#p5Title").textContent = p.name;
+    const ua = p.uaPlan || {};
+    $("#rCpi").value = ua.cpi ?? 1.8;
+    $("#rEcpm").value = ua.ecpm ?? 45;
+    $("#rIpu").value = ua.ipu ?? 8;
+    $("#rD1").value = ua.d1 ?? 35;
+    $("#rD7").value = ua.d7 ?? 12;
+    $("#p5Hook").value = ua.scriptHook || "";
+    $("#p5Storyboard").value = ua.storyboard || "";
+    $("#ulDate").value = new Date().toISOString().slice(0, 10);
+    calcRoi();
+
+    const logs = ua.logs || [];
+    $("#p5LogTable").innerHTML = logs.length
+      ? `<table class="ua-table">
+          <thead><tr><th>日期</th><th>消耗</th><th>新增</th><th>实测CPI</th><th>首日回收</th><th>首日ROI</th><th>备注</th><th></th></tr></thead>
+          <tbody>${logs
+            .map((l, idx) => {
+              const cpi = l.installs > 0 ? l.spend / l.installs : 0;
+              const roi = l.spend > 0 ? (l.rev / l.spend) * 100 : 0;
+              return `<tr>
+                <td>${esc(l.date)}</td><td>¥${l.spend}</td><td>${l.installs}</td><td>¥${cpi.toFixed(2)}</td>
+                <td>¥${l.rev}</td><td style="color:${roi >= 50 ? "var(--green)" : "var(--pink)"};font-weight:700">${roi.toFixed(0)}%</td>
+                <td>${esc(l.note || "")}</td>
+                <td><button class="side-btn danger" style="padding:2px 7px" data-del-ulog="${idx}">删</button></td>
+              </tr>`;
+            })
+            .join("")}</tbody>
+        </table>`
+      : `<p class="muted-sm">暂无投放测绘记录，测试放量后可在此登记每日消耗与回收。</p>`;
+  }
+
+  // ==================== 数据加载 & CSV ====================
+  async function loadRankings() {
+    state.data = await DataSource.getRankings(state.type, state.period, state.snapshotDate);
+    $("#mockBadge").hidden = !state.data.mock;
+    $("#realBadge").hidden = !state.data.real;
+    const sel = $("#snapshotSelect");
+    const dates = state.data.availableDates || [];
+    if (dates.length) {
+      sel.hidden = false;
+      sel.innerHTML = dates.map((d) => `<option value="${esc(d)}">真实快照 ${esc(d)}</option>`).join("") + `<option value="__mock__">示例数据</option>`;
+      sel.value = state.data.real ? state.data.snapshotDate : "__mock__";
+    } else {
+      sel.hidden = true;
+    }
+    renderPage1();
+  }
+
+  function downloadTemplate() {
+    const csv = "\uFEFF游戏名称,榜单类型,分类,厂商,变现模式,投放阶段,投放天数,在投素材,7日新增素材,热度值,吸量钩子\r\n抓大鹅,mini,休闲消除,游戏多,IAA,起量期,28,3600,1450,980000,第二关99%的人过不去\r\n向僵尸开炮,mini,射击塔防,37手游,混变,稳健期,186,5200,980,1100000,满屏尸潮一发清屏解压";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    a.download = "抖音小游戏选品_导入模板.csv";
+    a.click();
+  }
+
+  function exportCsv() {
+    const list = filteredGames();
+    const header = ["排名", "游戏名称", "复刻推荐度", "复刻周期", "分类", "变现", "在投素材", "热度值", "吸量钩子"];
+    const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = list.map((g, i) => [i + 1, g.name, g.cloneGrade, g.cloneCycle, g.category, g.monetization, g.activeCreatives, g.heat, g.hook].map(cell).join(","));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\uFEFF" + [header.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8;" }));
+    a.download = `抖音选品_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  }
+
+  function parseCsvLine(line) {
+    const out = []; let cur = "", inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQ) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') inQ = false; else cur += ch; }
+      else { if (ch === '"') inQ = true; else if (ch === ",") { out.push(cur.trim()); cur = ""; } else cur += ch; }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function handleImportCsv(file) {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const lines = String(reader.result || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+      if (lines.length < 2) return alert("CSV 至少需要表头和一行数据");
+      const h = parseCsvLine(lines[0]);
+      const col = (ns) => h.findIndex((x) => ns.some((n) => x.includes(n)));
+      const idx = { name: col(["游戏", "名称"]), btype: col(["榜单"]), cat: col(["分类"]), dev: col(["厂商"]), mon: col(["变现"]), days: col(["天数"]), act: col(["素材"]), heat: col(["热度"]), hook: col(["钩子"]) };
+      const num = (v, d = 0) => Number(String(v || "").replace(/[^\d.-]/g, "")) || d;
+      const items = lines.slice(1).map((l, i) => {
+        const c = parseCsvLine(l);
+        const name = (idx.name >= 0 ? c[idx.name] : c[0]) || `游戏${i + 1}`;
+        const rawT = idx.btype >= 0 ? String(c[idx.btype] || "").toLowerCase() : "";
+        const type = rawT.includes("app") || rawT.includes("手游") ? "app" : "mini";
+        return {
+          id: `${type}_${name}`, type, name,
+          category: idx.cat >= 0 && c[idx.cat] ? c[idx.cat] : "休闲消除",
+          developer: idx.dev >= 0 && c[idx.dev] ? c[idx.dev] : "未知厂商",
+          monetization: idx.mon >= 0 && c[idx.mon] ? c[idx.mon] : "IAA",
+          launchDays: idx.days >= 0 ? num(c[idx.days], 20) : 20,
+          activeCreatives: idx.act >= 0 ? num(c[idx.act], 600) : 600,
+          heat: idx.heat >= 0 ? num(c[idx.heat], 600000) : 600000,
+          hook: idx.hook >= 0 ? c[idx.hook] : "",
+        };
+      });
+      const today = new Date().toISOString().slice(0, 10);
+      await DataSource.importSnapshot(today, "mini", items);
+      state.snapshotDate = today;
+      await loadRankings();
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  // ==================== 事件绑定 ====================
+  $("#stepNav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) gotoPage(b.dataset.page); });
+  document.addEventListener("click", (e) => {
+    const go = e.target.closest("[data-goto]");
+    if (go) { gotoPage(go.dataset.goto); return; }
+    const cloneBtn = e.target.closest("[data-clone-id]");
+    if (cloneBtn) {
+      e.stopPropagation();
+      const g = (state.data?.list || []).find((x) => x.id === cloneBtn.dataset.cloneId);
+      if (g) startCloneFromGame(g);
+      return;
+    }
+    const detailRow = e.target.closest("[data-detail-id]");
+    if (detailRow) openGameDetail(detailRow.dataset.detailId);
+  });
+
+  $("#projectSelect").addEventListener("change", (e) => {
+    state.activeProjectId = e.target.value;
+    localStorage.setItem("dy_active_proj", state.activeProjectId);
+    renderProjectSidebar();
+    renderActiveStage();
+  });
+
+  $("#btnNewManualProj").addEventListener("click", async () => {
+    const name = prompt("输入要复刻的目标游戏名称（如：抓大鹅）：");
+    if (!name || !name.trim()) return;
+    await startCloneFromGame({ id: "manual_" + Date.now(), name: name.trim(), category: "轻度休闲", monetization: "IAA", cloneCycle: "1-2周", cloneGrade: "A", hook: "" });
+  });
+
+  $("#btnDelProj").addEventListener("click", async () => {
+    const p = activeProject();
+    if (!p || !confirm(`确定删除复刻项目「${p.name}」？`)) return;
+    await DataSource.deleteProject(p.projectId);
+    state.activeProjectId = "";
+    await refreshProjects();
+  });
+
+  // 第1页筛选与操作
+  $("#typeTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.classList.contains("active")) return;
+    $("#typeTabs").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+    state.type = b.dataset.type;
+    loadRankings();
+  });
+  $("#periodSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.classList.contains("active")) return;
+    $("#periodSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+    state.period = b.dataset.period;
+    loadRankings();
+  });
+  $("#search").addEventListener("input", (e) => { state.keyword = e.target.value; renderPage1(); });
+  $("#cloneCycle").addEventListener("change", (e) => { state.cloneCycle = e.target.value; renderPage1(); });
+  $("#cloneGrade").addEventListener("change", (e) => { state.cloneGrade = e.target.value; renderPage1(); });
+  $("#monetization").addEventListener("change", (e) => { state.monetization = e.target.value; renderPage1(); });
+  $("#sortBy").addEventListener("change", (e) => { state.sortBy = e.target.value; renderPage1(); });
+  $("#snapshotSelect").addEventListener("change", (e) => {
+    const v = e.target.value;
+    if (v === "__mock__") { DataSource.setForceMock(true); state.snapshotDate = ""; }
+    else { DataSource.setForceMock(false); state.snapshotDate = v; }
+    loadRankings();
+  });
+  $("#refresh").addEventListener("click", loadRankings);
+  $("#btnSyncLive").addEventListener("click", async () => {
+    const btn = $("#btnSyncLive");
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ 正在拉取今日真实热榜...";
+    try {
+      const res = await DataSource.syncLiveCharts();
+      state.snapshotDate = res.date || "";
+      await loadRankings();
+      btn.textContent = `✓ 已同步 ${res.total} 款真实游戏`;
+      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 2200);
+    } catch (e) {
+      alert("拉取失败，请检查网络连接：" + e.message);
+      btn.textContent = old;
+      btn.disabled = false;
+    }
+  });
+  $("#downloadTpl").addEventListener("click", downloadTemplate);
+  $("#exportCsv").addEventListener("click", exportCsv);
+  $("#importCsv").addEventListener("change", (e) => { if (e.target.files[0]) handleImportCsv(e.target.files[0]); e.target.value = ""; });
+
+  // 录入新品弹窗
+  $("#openAddGame").addEventListener("click", () => {
+    $("#agDate").value = new Date().toISOString().slice(0, 10);
+    if (PLATFORM_INFO[state.type]) $("#agType").value = state.type;
+    $("#addGameModal").hidden = false;
+  });
+  $("#closeAddGame").addEventListener("click", () => ($("#addGameModal").hidden = true));
+  $("#addGameForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btype = $("#agType").value, name = $("#agName").value.trim(), date = $("#agDate").value || new Date().toISOString().slice(0, 10);
+    await DataSource.addGame({
+      date, type: btype, id: `${btype}_${name}`, name,
+      category: $("#agCat").value.trim() || "休闲消除", developer: $("#agDev").value.trim() || "未知",
+      monetization: $("#agMon").value, stage: $("#agStage").value, launchDays: Number($("#agDays").value) || 15,
+      activeCreatives: Number($("#agCreatives").value) || 500, heat: Number($("#agHeat").value) || 500000, hook: $("#agHook").value.trim(),
+    });
+    $("#addGameModal").hidden = true;
+    $("#addGameForm").reset();
+    state.snapshotDate = date;
+    await loadRankings();
+  });
+
+  // 浏览器采集助手弹窗
+  // 粘贴榜单文字智能解析（免F12）
+  function parsePastedGames(rawText, boardType) {
+    const text = String(rawText || "").trim();
+    if (!text) return [];
+    const seen = new Set();
+    const names = [];
+    const pushName = (n) => {
+      const clean = String(n || "").replace(/^[0-9０-９]+[.\s、:：\-）)]+/, "").replace(/^Top\s*\d+[:：\s-]*/i, "").replace(/^[①②③④⑤⑥⑦⑧⑨⑩]+\s*/, "").trim();
+      if (clean.length >= 2 && clean.length <= 28 && !seen.has(clean)) {
+        seen.add(clean);
+        names.push(clean);
+      }
+    };
+
+    // 1. 优先识别《书名号》里的游戏名（如公众号/行业资讯文章）
+    const bookMatches = [...text.matchAll(/《([^《》\n]{2,26})》/g)].map((m) => m[1].trim());
+    if (bookMatches.length >= 2) {
+      bookMatches.forEach(pushName);
+    } else {
+      // 2. 逐行解析（兼容 Excel 制表符、编号列表、纯每行一个）
+      text.split(/\r?\n/).forEach((line) => {
+        const s = line.trim();
+        if (!s) return;
+        const cols = s.split(/\t+/).map((x) => x.trim()).filter(Boolean);
+        if (cols.length >= 2 && /^\d+$/.test(cols[0])) {
+          pushName(cols[1]);
+        } else if (cols.length >= 2) {
+          pushName(cols[0]);
+        } else {
+          // 去掉末尾的“ - 分类”或“（厂商）”
+          const main = s.split(/\s+[-—|\/]\s+/)[0].replace(/[（(][^）)]*[）)]$/, "").trim();
+          pushName(main);
+        }
+      });
+    }
+
+    return names.slice(0, 60).map((name, i) => ({
+      id: `${boardType}_${name}`,
+      type: boardType,
+      name,
+      category: "游戏",
+      developer: (PLATFORM_INFO[boardType] || {}).label || boardType,
+      monetization: boardType === "steam" ? "买断制" : "IAA",
+      stage: i < 10 ? "放量期" : "稳健期",
+      launchDays: 30,
+      heat: Math.max(10, 100 - i),
+      plays: 0,
+      activeCreatives: 0,
+      newCreatives7d: 0,
+      creativeGrowth: 0,
+      hook: "粘贴导入真实榜单 · 点击去抖音/巨量查看素材",
+      tags: [(PLATFORM_INFO[boardType] || {}).label || boardType, "粘贴入库"],
+    }));
+  }
+
+  function updatePastePreview() {
+    const items = parsePastedGames($("#pasteInput").value, $("#pastePlatform").value);
+    const pv = $("#pastePreview");
+    if (!items.length) {
+      pv.hidden = true;
+      return;
+    }
+    pv.hidden = false;
+    pv.className = "ai-status";
+    const previewNames = items.slice(0, 8).map((x, i) => `${i + 1}.${x.name}`).join("、");
+    pv.textContent = `已自动识别 ${items.length} 款游戏：${previewNames}${items.length > 8 ? " …" : ""}`;
+  }
+
+  function openSyncModal() {
+    if (PLATFORM_INFO[state.type]) $("#pastePlatform").value = state.type;
+    $("#pasteDate").value = new Date().toISOString().slice(0, 10);
+    $("#pasteInput").value = "";
+    $("#pastePreview").hidden = true;
+    $("#syncCopyHint").textContent = "";
+    $("#syncModal").hidden = false;
+    setTimeout(() => $("#pasteInput").focus(), 50);
+  }
+  $("#openSyncHelper").addEventListener("click", openSyncModal);
+  $("#quickSyncBtn").addEventListener("click", openSyncModal);
+  $("#closeSync").addEventListener("click", () => ($("#syncModal").hidden = true));
+  $("#pasteInput").addEventListener("input", updatePastePreview);
+  $("#pastePlatform").addEventListener("change", updatePastePreview);
+  $("#btnConfirmPaste").addEventListener("click", async () => {
+    const btype = $("#pastePlatform").value;
+    const date = $("#pasteDate").value || new Date().toISOString().slice(0, 10);
+    const items = parsePastedGames($("#pasteInput").value, btype);
+    if (!items.length) {
+      $("#syncCopyHint").textContent = "请先粘贴包含游戏名的文字";
+      return;
+    }
+    await DataSource.importSnapshot(date, btype, items);
+    $("#syncModal").hidden = true;
+    state.snapshotDate = date;
+    state.type = btype;
+    $("#typeTabs").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x.dataset.type === btype));
+    await loadRankings();
+  });
+
+  // 第2页交互
+  $("#p2SaveBtn").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    await DataSource.updateProject(p.projectId, {
+      stageIdx: Math.max(p.stageIdx, 2), reskinTheme: $("#p2Reskin").value,
+      gameplayNotes: $("#p2Gameplay").value, adPoints: $("#p2AdPoints").value,
+    });
+    await refreshProjects(p.projectId);
+    $("#p2SaveHint").textContent = "✓ 已保存到本地数据库";
+  });
+
+  $("#p2Upload").addEventListener("change", async (e) => {
+    const p = activeProject(); if (!p) return;
+    for (const file of e.target.files) {
+      const dataUrl = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(file); });
+      await DataSource.uploadProjectFile(p.projectId, { filename: file.name, mime: file.type, dataUrl });
+    }
+    e.target.value = "";
+    await refreshProjects(p.projectId);
+  });
+
+  $("#p2Gallery").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-del-file]"); const p = activeProject();
+    if (!btn || !p) return;
+    await DataSource.deleteProjectFile(p.projectId, btn.dataset.delFile);
+    await refreshProjects(p.projectId);
+  });
+
+  $("#p2LinkForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const p = activeProject(); if (!p) return;
+    const links = [{ title: $("#p2LinkTitle").value.trim(), url: $("#p2LinkUrl").value.trim() }, ...(p.captureLinks || [])];
+    await DataSource.updateProject(p.projectId, { captureLinks: links });
+    $("#p2LinkForm").reset();
+    await refreshProjects(p.projectId);
+  });
+
+  $("#p2LinkList").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-del-link]"); const p = activeProject();
+    if (!btn || !p) return;
+    const links = (p.captureLinks || []).filter((_, i) => i !== Number(btn.dataset.delLink));
+    await DataSource.updateProject(p.projectId, { captureLinks: links });
+    await refreshProjects(p.projectId);
+  });
+
+  // 第3页 AI 拆解交互
+  $("#aiModuleTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.aiMod = b.dataset.mod;
+    renderPage3();
+  });
+
+  $("#btnCopyPrompt").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    const prompt = AI_MODS[state.aiMod].buildPrompt(p);
+    await navigator.clipboard.writeText(prompt).catch(() => {});
+    const st = $("#aiStatus");
+    st.className = "ai-status";
+    st.textContent = "✓ 已复制专业拆解 Prompt（含你的项目上下文），直接粘贴给 Gemini / DeepSeek / Claude 即可，得到结果后粘回下方保存。";
+    st.hidden = false;
+  });
+
+  $("#btnRunAi").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    const st = $("#aiStatus");
+    st.className = "ai-status";
+    st.textContent = "🤖 正在调用 AI 模型拆解生成中，请稍候...";
+    st.hidden = false;
+    const res = await DataSource.runAiAnalyze({
+      provider: $("#aiProvider").value,
+      projectId: p.projectId,
+      prompt: AI_MODS[state.aiMod].buildPrompt(p),
+    });
+    if (res.ok) {
+      $("#aiOutput").value = res.text;
+      const aiResult = { ...(p.aiResult || {}), [state.aiMod]: res.text };
+      await DataSource.updateProject(p.projectId, { stageIdx: Math.max(p.stageIdx, 3), aiResult });
+      await refreshProjects(p.projectId);
+      st.textContent = "✓ AI 拆解完成并已自动保存到本地数据库！";
+    } else {
+      st.className = "ai-status err";
+      st.textContent = "⚠️ " + (res.error || "调用失败") + "（也可直接点「📋 零成本复制专业 Prompt」）";
+    }
+  });
+
+  $("#btnSaveAi").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    const aiResult = { ...(p.aiResult || {}), [state.aiMod]: $("#aiOutput").value };
+    await DataSource.updateProject(p.projectId, { stageIdx: Math.max(p.stageIdx, 3), aiResult });
+    await refreshProjects(p.projectId);
+    $("#p3SaveHint").textContent = "✓ 已保存拆解内容";
+  });
+
+  $("#btnCopyOut").addEventListener("click", async () => {
+    await navigator.clipboard.writeText($("#aiOutput").value).catch(() => {});
+    $("#p3SaveHint").textContent = "✓ 已复制产出内容";
+  });
+
+  // AI 配置弹窗
+  async function openAiModal() {
+    const cfg = await DataSource.getAiSettings();
+    $("#setGeminiModel").value = cfg.geminiModel || "gemini-2.5-flash";
+    $("#setLlmBase").value = cfg.llmBase || "https://api.deepseek.com/v1";
+    $("#setLlmModel").value = cfg.llmModel || "deepseek-chat";
+    $("#stGemini").textContent = cfg.hasGeminiKey ? "已配置" : "未配置";
+    $("#stLlm").textContent = cfg.hasLlmKey ? "已配置" : "未配置";
+    $("#setGeminiKey").value = "";
+    $("#setLlmKey").value = "";
+    $("#aiCfgHint").textContent = "";
+    $("#aiModal").hidden = false;
+  }
+  $("#openAiSettings").addEventListener("click", openAiModal);
+  $("#openAiSettings2").addEventListener("click", openAiModal);
+  $("#closeAiModal").addEventListener("click", () => ($("#aiModal").hidden = true));
+  $("#aiSettingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await DataSource.saveAiSettings({
+      geminiKey: $("#setGeminiKey").value.trim(),
+      geminiModel: $("#setGeminiModel").value.trim(),
+      llmBase: $("#setLlmBase").value.trim(),
+      llmKey: $("#setLlmKey").value.trim(),
+      llmModel: $("#setLlmModel").value.trim(),
+    });
+    $("#aiCfgHint").textContent = "✓ 配置已保存到本地数据库";
+    setTimeout(() => ($("#aiModal").hidden = true), 700);
+  });
+
+  // 第4页 Checklist & 提审日志
+  $("#p4Checklist").addEventListener("change", async (e) => {
+    const cb = e.target.closest("[data-chk-id]"); const p = activeProject();
+    if (!cb || !p) return;
+    const checklist = (p.checklist || []).map((x) => (x.id === cb.dataset.chkId ? { ...x, done: cb.checked } : x));
+    await DataSource.updateProject(p.projectId, { stageIdx: Math.max(p.stageIdx, 4), checklist });
+    await refreshProjects(p.projectId);
+  });
+
+  $("#p4LogForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const p = activeProject(); if (!p) return;
+    const logs = [{ ver: $("#plVer").value.trim(), status: $("#plStatus").value, note: $("#plNote").value.trim(), date: new Date().toISOString().slice(0, 10) }, ...(p.publishLogs || [])];
+    await DataSource.updateProject(p.projectId, { stageIdx: Math.max(p.stageIdx, 4), publishLogs: logs });
+    $("#p4LogForm").reset();
+    await refreshProjects(p.projectId);
+  });
+
+  $("#p4LogList").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-del-plog]"); const p = activeProject();
+    if (!btn || !p) return;
+    const logs = (p.publishLogs || []).filter((_, i) => i !== Number(btn.dataset.delPlog));
+    await DataSource.updateProject(p.projectId, { publishLogs: logs });
+    await refreshProjects(p.projectId);
+  });
+
+  // 第5页 ROI 与投放记录
+  $("#roiInputs").addEventListener("input", calcRoi);
+
+  async function saveUaPlan(extraLogs = null) {
+    const p = activeProject(); if (!p) return;
+    const uaPlan = {
+      cpi: parseFloat($("#rCpi").value) || 0,
+      ecpm: parseFloat($("#rEcpm").value) || 0,
+      ipu: parseFloat($("#rIpu").value) || 0,
+      d1: parseFloat($("#rD1").value) || 0,
+      d7: parseFloat($("#rD7").value) || 0,
+      scriptHook: $("#p5Hook").value,
+      storyboard: $("#p5Storyboard").value,
+      logs: extraLogs !== null ? extraLogs : (p.uaPlan?.logs || []),
+    };
+    await DataSource.updateProject(p.projectId, { stageIdx: 5, uaPlan });
+    await refreshProjects(p.projectId);
+  }
+
+  $("#p5SaveBtn").addEventListener("click", () => saveUaPlan());
+  $("#p5LogForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const p = activeProject(); if (!p) return;
+    const logs = [
+      { date: $("#ulDate").value, spend: Number($("#ulSpend").value) || 0, installs: Number($("#ulInstalls").value) || 0, rev: Number($("#ulRev").value) || 0, note: $("#ulNote").value.trim() },
+      ...(p.uaPlan?.logs || []),
+    ];
+    $("#p5LogForm").reset();
+    await saveUaPlan(logs);
+  });
+  $("#p5LogTable").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-del-ulog]"); const p = activeProject();
+    if (!btn || !p) return;
+    await saveUaPlan((p.uaPlan?.logs || []).filter((_, i) => i !== Number(btn.dataset.delUlog)));
+  });
+
+  $("#btnGenScript").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    const prompt = `为抖音小游戏《${p.name}》（换皮题材：${p.reskinTheme || p.category}）写一段15秒买量信息流视频分镜脚本。\n核心钩子：${$("#p5Hook").value || p.gameplayNotes}\n要求按 0-3s（黄金抓停）/ 3-10s（玩法爽感）/ 10-15s（失败反转+强CTA）分段输出画面与配音文案。`;
+    const res = await DataSource.runAiAnalyze({ provider: "llm", projectId: p.projectId, prompt });
+    if (res.ok) {
+      $("#p5Storyboard").value = res.text;
+      await saveUaPlan();
+    } else {
+      await navigator.clipboard.writeText(prompt).catch(() => {});
+      alert((res.error || "未配置 AI Key") + "\n\n已自动把分镜 Prompt 复制到剪贴板，可直接贴给 AI 生成！");
+    }
+  });
+
+  // 通用弹窗关闭
+  $("#closeModal").addEventListener("click", () => ($("#modal").hidden = true));
+  ["modal", "addGameModal", "syncModal", "aiModal"].forEach((id) => {
+    $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) $("#" + id).hidden = true; });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") ["modal", "addGameModal", "syncModal", "aiModal"].forEach((id) => ($("#" + id).hidden = true));
+  });
+
+  // 主题切换（默认清爽浅色）
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem("dy_theme", t);
+    $("#toggleTheme").textContent = t === "dark" ? "☀️ 切换浅色模式" : "🌙 切换深色模式";
+  }
+  $("#toggleTheme").addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  });
+
+  // 云端历史同步（GitHub Actions 每天采集，电脑关机也不漏）
+  $("#btnCloudSync").addEventListener("click", async () => {
+    const st = await fetch("/api/status").then((r) => r.json()).catch(() => ({}));
+    let repo = st.cloudRepo || "";
+    if (!repo) {
+      repo = prompt("请输入存放每日榜单的 GitHub 仓库（例如：yourname/aixing-rank，或直接粘贴仓库网址）：", "");
+      if (!repo || !repo.trim()) return;
+      await fetch("/api/cloud/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo: repo.trim() }) });
+    }
+    const btn = $("#btnCloudSync");
+    const old = btn.textContent;
+    btn.textContent = "⏳ 正在同步云端...";
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/sync/cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+      if (!res.ok) {
+        alert("云端同步失败：" + (res.error || "未知错误") + "\n\n如果仓库名填错了，可以清空 data/cloud.json 后重新填写。");
+      } else if (!res.imported.length) {
+        alert(`云端仓库 ${res.repo} 共有 ${res.cloudDays} 天快照，本地已全部同步，无需补充。`);
+      } else {
+        alert(`已从云端补入 ${res.imported.length} 天历史：\n` + res.imported.map((x) => `${x.date}（${x.count} 条）`).join("\n"));
+        await loadRankings();
+      }
+    } finally {
+      btn.textContent = old;
+      btn.disabled = false;
+    }
+  });
+
+  // 启动初始化
+  (async function init() {
+    applyTheme(localStorage.getItem("dy_theme") || "light");
+    await Promise.all([loadRankings(), refreshProjects()]);
+  })();
+})();

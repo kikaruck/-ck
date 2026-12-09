@@ -1,0 +1,31 @@
+name: 每日榜单采集
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 每天北京时间 09:00
+    - cron: "0 13 * * *"  # 每天北京时间 21:00（补一次，防止早上失败）
+  workflow_dispatch:       # 也可以在 GitHub 网页上手动点运行
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 采集 6 平台榜单
+        run: python collector.py
+
+      - name: 提交到仓库
+        run: |
+          git config user.name "aixing-bot"
+          git config user.email "aixing-bot@users.noreply.github.com"
+          git add history/
+          git diff --cached --quiet || git commit -m "榜单快照 $(TZ=Asia/Shanghai date +%F)"
+          git push
