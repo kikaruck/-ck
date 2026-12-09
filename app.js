@@ -124,6 +124,7 @@
     if (sig === "new") return g.isNewEntry || g.isNewProduct;
     if (sig === "rising") return (g.change || 0) >= 5;
     if (sig === "cross") return (g.cross || []).filter((c) => c.board !== "appstore_grossing").length > 0;
+    if (sig === "arbitrage") return Boolean(g.arbitrage);
     if (sig === "money") return g.monetSignal && g.monetSignal.label === "量收双优";
     if (sig === "light") return g.cloneCycle === "1-2周";
     return true;
@@ -178,8 +179,9 @@
 
   function crossCell(g) {
     const list = (g.cross || []).filter((c) => c.board !== "appstore_grossing");
-    if (!list.length) return `<div class="cross-cell"><span class="muted-sm">仅本榜</span></div>`;
-    return `<div class="cross-cell">${list.map((c) => `<span class="cross-chip" title="${esc(c.label)} 榜第 ${c.rank} 名">${esc(c.label)} #${c.rank}</span>`).join("")}</div>`;
+    const arb = g.arbitrage ? `<span class="badge-new">${esc(g.arbitrage)}</span>` : "";
+    if (!list.length && !arb) return `<div class="cross-cell"><span class="muted-sm">仅本榜</span></div>`;
+    return `<div class="cross-cell">${arb}${list.map((c) => `<span class="cross-chip" title="${esc(c.label)} 榜第 ${c.rank} 名">${esc(c.label)} #${c.rank}</span>`).join("")}</div>`;
   }
 
   function monetCell(g) {
@@ -264,12 +266,11 @@
             <div>
               <div class="name-line">
                 <span class="name">${esc(g.name)}</span>
-                <span class="pill ${gCls}" title="按名称/简介关键词的粗略评估，仅供参考">${esc(g.cloneGrade || "B")}级 · ${esc(g.cloneCycle || "待评估")}</span>
+                <span class="pill ${gCls}" title="${esc(g.aiEvaluated ? `AI评估：${g.aiComment || g.cloneCycle}` : "关键词粗评，可点右上角 AI 评估升级")}">${g.aiEvaluated ? "AI·" : ""}${esc(g.cloneGrade || "B")}级 · ${esc(g.cloneCycle || "待评估")}</span>
               </div>
               <div class="tags">
-                <span class="tag">${esc(g.category)}</span>
-                ${showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
-                <span class="tag" title="${esc(g.developer)}">${esc(g.developer)}</span>
+                <span class="tag">${esc(g.category)}${g.aiTheme ? ` · ${esc(g.aiTheme)}` : ""}</span>
+                ${g.aiComment ? `<span class="tag" title="${esc(g.aiComment)}">${esc(g.aiComment)}</span>` : (showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`)}
               </div>
             </div>
           </div>
@@ -691,6 +692,36 @@
     loadRankings();
   });
   $("#refresh").addEventListener("click", loadRankings);
+  $("#btnAiEval").addEventListener("click", async () => {
+    const btn = $("#btnAiEval");
+    const old = btn.textContent;
+    btn.disabled = true;
+    let totalDone = 0;
+    try {
+      for (let round = 0; round < 5; round++) {
+        btn.textContent = totalDone ? `AI 评估中 (${totalDone})...` : "AI 评估中...";
+        const res = await fetch("/api/ai/batch-eval", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ board: state.type, date: state.snapshotDate, batchSize: 15 }),
+        }).then((r) => r.json());
+        if (!res.ok) {
+          alert("AI 评估失败：" + (res.error || "未知错误"));
+          break;
+        }
+        totalDone += res.evaluated || 0;
+        await loadRankings();
+        if (!res.remaining || !res.evaluated) break;
+      }
+      btn.textContent = totalDone ? `已评估 ${totalDone} 款` : "本榜已全评";
+      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 2200);
+    } catch (e) {
+      alert("AI 评估出错：" + e.message);
+      btn.textContent = old;
+      btn.disabled = false;
+    }
+  });
+
   $("#btnSyncLive").addEventListener("click", async () => {
     const btn = $("#btnSyncLive");
     const old = btn.textContent;

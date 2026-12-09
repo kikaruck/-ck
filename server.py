@@ -132,6 +132,18 @@ def init_db():
                 llm_model TEXT NOT NULL DEFAULT 'deepseek-chat',
                 updated_at TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS game_ai_eval (
+                norm_key TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                theme TEXT NOT NULL DEFAULT '',
+                clone_cycle TEXT NOT NULL DEFAULT '',
+                clone_grade TEXT NOT NULL DEFAULT '',
+                monetization TEXT NOT NULL DEFAULT '',
+                comment TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         # 兼容旧库自动补列
@@ -574,6 +586,12 @@ def enrich_signals(conn, board, target_date, items, compare_days=1):
                     return rk
         return None
 
+    # 加载本地 AI 评估永久缓存
+    ai_eval_map = {
+        r["norm_key"]: dict(r)
+        for r in conn.execute("SELECT * FROM game_ai_eval").fetchall()
+    }
+
     for it in items:
         gid = it["id"]
         ranks = [hist_maps[d][gid][0] for d in hist_dates if gid in hist_maps[d]]
@@ -602,12 +620,40 @@ def enrich_signals(conn, board, target_date, items, compare_days=1):
         it["bestRank"] = best_rank.get(gid, it["rank"])
 
         n = norm_name(it["name"])
+        # 优先使用 AI 评估缓存覆盖粗略关键词归类
+        ev = ai_eval_map.get(n)
+        if ev:
+            if ev.get("category"):
+                it["category"] = ev["category"]
+            if ev.get("clone_cycle"):
+                it["cloneCycle"] = ev["clone_cycle"]
+            if ev.get("clone_grade"):
+                it["cloneGrade"] = ev["clone_grade"]
+            if ev.get("monetization") and board != "steam":
+                it["monetization"] = ev["monetization"]
+            it["aiTheme"] = ev.get("theme", "")
+            it["aiComment"] = ev.get("comment", "")
+            it["aiEvaluated"] = True
+        else:
+            it["aiTheme"] = ""
+            it["aiComment"] = ""
+            it["aiEvaluated"] = False
+
         cross = []
         for ob, idx in cross_idx.items():
             rk = find_cross(n, idx) if n else None
             if rk:
                 cross.append({"board": ob, "label": BOARD_LABEL.get(ob, ob), "rank": rk})
         it["cross"] = cross
+
+        # 跨平台搬运套利判断：可复刻(S/A级)且在目标平台尚未出现
+        cross_boards = {c["board"] for c in cross}
+        it["arbitrage"] = ""
+        if it.get("cloneGrade") in ("S", "A"):
+            if board in ("wechat", "appstore", "googleplay", "steam") and "douyin" not in cross_boards:
+                it["arbitrage"] = "抖音空窗"
+            elif board == "douyin" and "wechat" not in cross_boards:
+                it["arbitrage"] = "微信空窗"
 
         # 变现信号：人气榜 vs 畅销榜
         lr = parse_list_ranks(it.get("tags"))
@@ -873,12 +919,12 @@ def serialize_project(conn, row):
     }
 
 
-def call_llm(provider, settings, prompt, image_paths=None):
+def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
     if provider == "gemini":
         key = settings.get("gemini_key", "").strip()
         model = settings.get("gemini_model", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
         if not key:
-            raise ValueError("未配置 Gemini API Key，请先点击左下角「AI 模型配置」填写，或使用零成本 Prompt 复制模式。")
+            raise ValueError("未配置 Gemini API Key，请先点击左下角「AI 配置」填写，或使用零成本 Prompt 复制模式。")
         parts = [{"text": prompt}]
         for p in (image_paths or [])[:4]:
             if os.path.isfile(p):
@@ -898,18 +944,19 @@ def call_llm(provider, settings, prompt, image_paths=None):
         base = settings.get("llm_base", "https://api.deepseek.com/v1").rstrip("/")
         model = settings.get("llm_model", "deepseek-chat").strip() or "deepseek-chat"
         if not key:
-            raise ValueError("未配置 DeepSeek/OpenAI 兼容 API Key，请先点击左下角「AI 模型配置」填写，或使用零成本 Prompt 复制模式。")
+            raise ValueError("未配置大模型 API Key，请先点击左下角「AI 配置」填写。")
         url = f"{base}/chat/completions"
-        payload = json.dumps(
-            {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": "你是资深抖音小游戏制作人与 Unity WebGL 主程，擅长快速复刻、差异化换皮和买量吸量设计。请用清晰简洁的中文回答。"},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": 0.6,
-            }
-        ).encode("utf-8")
+        req_body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "你是资深小游戏发行制作人与 Unity 主程。请严格按要求用中文输出。"},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2 if fast_json else 0.6,
+        }
+        if fast_json and ("volces.com" in base or "v4" in model.lower()):
+            req_body["thinking"] = {"type": "disabled"}
+        payload = json.dumps(req_body).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
@@ -919,6 +966,87 @@ def call_llm(provider, settings, prompt, image_paths=None):
         with urllib.request.urlopen(req, timeout=90) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return data["choices"][0]["message"]["content"]
+
+
+def run_batch_ai_eval(conn, board, req_date="", batch_size=15):
+    r_cfg = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+    if not r_cfg or not (r_cfg["llm_key"] or r_cfg["gemini_key"]):
+        raise ValueError("未配置大模型 API Key，请先点击左下角「AI 配置」填写。")
+    settings = dict(r_cfg)
+    provider = "llm" if settings.get("llm_key") else "gemini"
+    model_used = settings.get("llm_model") if provider == "llm" else settings.get("gemini_model")
+
+    ranking = build_rankings(conn, board, req_date, 1)
+    all_games = ranking.get("list") or []
+    pending = [g for g in all_games if not g.get("aiEvaluated")]
+    # 优先评估未归类游戏，其次按名次靠前
+    pending.sort(key=lambda g: (0 if g.get("category") in ("未归类", "综合游戏") else 1, g.get("rank", 999)))
+    chunk = pending[: max(1, min(int(batch_size or 15), 20))]
+    if not chunk:
+        return {"ok": True, "evaluated": 0, "remaining": 0, "message": "本榜所有游戏均已评估完成"}
+
+    lines = []
+    for idx, g in enumerate(chunk, 1):
+        desc = (g.get("summary") or g.get("hook") or "")[:90].replace("\n", " ")
+        lines.append(f"{idx}. 名称:{g['name']} | 平台:{board} | 厂商:{g.get('developer','')} | 简介:{desc}")
+
+    prompt = (
+        "请对以下游戏做立项与 Unity 小游戏复刻评估，只输出纯 JSON 数组，不要输出任何额外解释或 markdown 标记。\n"
+        "每个元素的字段严格为：\n"
+        '{"name":"原样游戏名","category":"从[消除/找茬,模拟经营,塔防割草,放置卡牌,策略SLG,派对休闲,棋牌桌游,动作肉鸽,射击FPS,重度竞技/RPG,解谜益智]选1个",'
+        '"theme":"2-4字题材如国风/末日/美食/萌宠/现代/三国/奇幻",'
+        '"clone_cycle":"从[1-2周,1-2月,重度不建议]选1个(按Unity小团队评估)",'
+        '"clone_grade":"S|A|B|C(S=轻度爆款极易复刻,A=1-2月可跟,B=一般,C=大厂重度/高壁垒不建议)",'
+        '"monetization":"IAA|混变|IAP",'
+        '"comment":"18字以内一句立项点评"}\n\n'
+        "待评估列表：\n" + "\n".join(lines)
+    )
+
+    raw = call_llm(provider, settings, prompt, fast_json=True)
+    m = re.search(r"\[.*\]", raw, re.S)
+    if not m:
+        raise ValueError("模型未返回有效 JSON：" + raw[:160])
+    parsed_list = json.loads(m.group(0))
+
+    now = datetime.now().isoformat()
+    by_norm = {norm_name(g["name"]): g["name"] for g in chunk}
+    saved = 0
+    for item in parsed_list:
+        nm = str(item.get("name") or "").strip()
+        nk = norm_name(nm)
+        if not nk:
+            continue
+        # 容错匹配回原列表名称
+        if nk not in by_norm:
+            for k in by_norm:
+                if k in nk or nk in k:
+                    nk = k
+                    nm = by_norm[k]
+                    break
+        conn.execute(
+            """
+            INSERT INTO game_ai_eval (norm_key, name, category, theme, clone_cycle, clone_grade, monetization, comment, model, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(norm_key) DO UPDATE SET
+                category=excluded.category, theme=excluded.theme, clone_cycle=excluded.clone_cycle,
+                clone_grade=excluded.clone_grade, monetization=excluded.monetization,
+                comment=excluded.comment, model=excluded.model, updated_at=excluded.updated_at
+            """,
+            (
+                nk, nm,
+                str(item.get("category") or "解谜益智"),
+                str(item.get("theme") or ""),
+                str(item.get("clone_cycle") or "1-2月"),
+                str(item.get("clone_grade") or "B").upper()[:1],
+                str(item.get("monetization") or "混变"),
+                str(item.get("comment") or "")[:40],
+                str(model_used or ""),
+                now,
+            ),
+        )
+        saved += 1
+    conn.commit()
+    return {"ok": True, "evaluated": saved, "remaining": max(0, len(pending) - len(chunk))}
 
 
 def run_live_sync(conn):
@@ -1206,6 +1334,21 @@ class AppHandler(SimpleHTTPRequestHandler):
                     )
                     conn.commit()
                     return self.send_json({"ok": True, "file": {"file_id": fid, "filename": safe_name, "mime": mime, "rel_path": rel, "note": str(body.get("note") or "")}})
+
+                if parsed.path == "/api/ai/batch-eval":
+                    try:
+                        res = run_batch_ai_eval(
+                            conn,
+                            str(body.get("board") or "douyin"),
+                            str(body.get("date") or ""),
+                            int(body.get("batchSize") or 15),
+                        )
+                        return self.send_json(res)
+                    except urllib.error.HTTPError as he:
+                        detail = he.read().decode("utf-8", errors="ignore")[:240]
+                        return self.send_json({"ok": False, "error": f"模型接口返回 {he.code}: {detail}"}, 400)
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
 
                 if parsed.path == "/api/ai/analyze":
                     provider = str(body.get("provider") or "llm")

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=clean14" />
+  <link rel="stylesheet" href="styles.css?v=ai15" />
 </head>
 <body>
   <div class="shell">
@@ -56,6 +56,7 @@
             <span id="realBadge" class="badge real" hidden>实时</span>
             <select id="snapshotSelect" class="snap-select" hidden></select>
             <button id="btnSyncLive" class="primary-btn">同步榜单</button>
+            <button id="btnAiEval" class="tool-btn accent-btn" title="用 AI 批量归类并做 Unity 复刻评估（结果永久缓存）">AI 评估</button>
             <button id="openSyncHelper" class="tool-btn">粘贴</button>
             <button id="openAddGame" class="tool-btn">录入</button>
             <button id="downloadTpl" class="tool-btn">模板</button>
@@ -97,6 +98,7 @@
             <option value="new">新品 / 新进榜</option>
             <option value="rising">飙升 ≥5名</option>
             <option value="cross">跨平台验证</option>
+            <option value="arbitrage">跨平台搬运机会</option>
             <option value="money">量收双优</option>
             <option value="light">轻度可复刻</option>
           </select>
@@ -437,10 +439,11 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=clean14"></script>
-  <script src="app.js?v=clean14"></script>
+  <script src="data/source.js?v=ai15"></script>
+  <script src="app.js?v=ai15"></script>
 </body>
 </html>
+
 
 
 
