@@ -1,3 +1,27 @@
 艾星游科 · 小游戏运营助手已启动: http://127.0.0.1:8080/ (数据库: E:\yanfa\shuju\data\tracker.db)
 [云端同步] 失败: HTTP Error 403: rate limit exceeded
 127.0.0.1 - - [09/Dec/2026 21:43:28] "GET /api/status HTTP/1.1" 200 -
+艾星游科 · 小游戏运营助手已启动: http://127.0.0.1:8080/ (数据库: E:\yanfa\shuju\data\tracker.db)
+[云端同步] 失败: <urlopen error [WinError 10061] 由于目标计算机积极拒绝，无法连接。>
+127.0.0.1 - - [10/Dec/2026 07:27:14] "GET /m.html HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:27:14] "GET /m.css?v=1 HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:27:14] "GET /m.js?v=1 HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:27:14] code 404, message File not found
+127.0.0.1 - - [10/Dec/2026 07:27:14] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [10/Dec/2026 07:27:14] "GET /api/rankings?type=douyin&compare=1 HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:35:28] code 404, message File not found
+127.0.0.1 - - [10/Dec/2026 07:35:28] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [10/Dec/2026 07:35:28] "GET /api/rankings?type=douyin&compare=1 HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET / HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /styles.css?v=mob19 HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /data/source.js?v=mob19 HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /app.js?v=mob19 HTTP/1.1" 304 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] code 404, message File not found
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /api/status HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /api/status HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /api/projects HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /api/rankings?type=appstore&date=&compare=1 HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:04] "GET /api/status HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:05] "POST /api/sync/cloud HTTP/1.1" 200 -
+127.0.0.1 - - [10/Dec/2026 07:36:08] "GET /api/status HTTP/1.1" 200 -

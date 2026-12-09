@@ -21,6 +21,7 @@
 
   const state = {
     page: 1,
+    viewMode: "table",
     type: "appstore",
     period: "day",
     snapshotDate: "",
@@ -233,11 +234,136 @@
     </svg>`;
   }
 
+  function renderDashboard(all) {
+    const box = $("#dashView");
+    if (!box) return;
+    if (!all.length) {
+      box.innerHTML = `<div class="dash-card" style="grid-column:1/-1;text-align:center;color:var(--muted);padding:40px">本平台暂无数据，请先同步或导入榜单</div>`;
+      return;
+    }
+
+    // 1. 赛道分布横向柱状图 (Top 8)
+    const catMap = {};
+    all.forEach((g) => { const k = g.category || "未归类"; catMap[k] = (catMap[k] || 0) + 1; });
+    const cats = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const maxCat = cats[0]?.[1] || 1;
+    const catHtml = cats
+      .map(([name, cnt]) => {
+        const pct = Math.round((cnt / all.length) * 100);
+        const w = Math.max(6, Math.round((cnt / maxCat) * 100));
+        return `<div class="hbar-row" data-dash-cat="${esc(name)}">
+          <span class="hbar-name">${esc(name)}</span>
+          <div class="hbar-track"><div class="hbar-fill" style="width:${w}%"></div></div>
+          <span class="hbar-val">${cnt} (${pct}%)</span>
+        </div>`;
+      })
+      .join("");
+
+    // 2. Unity 复刻可行性环形图 (S / A / B / C)
+    const gCnt = { S: 0, A: 0, B: 0, C: 0 };
+    all.forEach((g) => { const k = (g.cloneGrade || "B").toUpperCase(); gCnt[k] = (gCnt[k] || 0) + 1; });
+    const segs = [
+      { key: "S", label: "S级 · 1-2周轻度", val: gCnt.S, color: "#3b82f6" },
+      { key: "A", label: "A级 · 1-2月中度", val: gCnt.A, color: "#22c55e" },
+      { key: "B", label: "B级 · 观望/待评", val: gCnt.B, color: "#f59e0b" },
+      { key: "C", label: "C级 · 大厂重度", val: gCnt.C, color: "#64748b" },
+    ];
+    const r = 56, circ = 2 * Math.PI * r;
+    let acc = 0;
+    const arcs = segs
+      .filter((s) => s.val > 0)
+      .map((s) => {
+        const len = (s.val / all.length) * circ;
+        const el = `<circle cx="78" cy="78" r="${r}" fill="none" stroke="${s.color}" stroke-width="18" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}" transform="rotate(-90 78 78)"/>`;
+        acc += len;
+        return el;
+      })
+      .join("");
+    const doablePct = Math.round(((gCnt.S + gCnt.A) / all.length) * 100);
+    const legendHtml = segs
+      .map((s) => `<div class="dl-row"><span class="dl-left"><i class="dl-dot" style="background:${s.color}"></i>${s.label}</span><b>${s.val} 款 (${Math.round((s.val / all.length) * 100)}%)</b></div>`)
+      .join("");
+
+    // 3. 变现生态分布
+    const monMap = {};
+    all.forEach((g) => {
+      const k = (g.monetSignal && g.monetSignal.label && g.monetSignal.label !== "—") ? g.monetSignal.label : (g.monetization || "其他");
+      monMap[k] = (monMap[k] || 0) + 1;
+    });
+    const mons = Object.entries(monMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const maxMon = mons[0]?.[1] || 1;
+    const monHtml = mons
+      .map(([name, cnt], idx) => {
+        const w = Math.max(6, Math.round((cnt / maxMon) * 100));
+        const cls = idx === 0 ? "ok" : idx === 1 ? "" : idx === 2 ? "warn" : "muted";
+        return `<div class="hbar-row">
+          <span class="hbar-name">${esc(name)}</span>
+          <div class="hbar-track"><div class="hbar-fill ${cls}" style="width:${w}%"></div></div>
+          <span class="hbar-val">${cnt} 款</span>
+        </div>`;
+      })
+      .join("");
+
+    // 4. 高价值跨端 / 搬运标的 Top 5
+    const topCross = [...all]
+      .filter((g) => g.cloneGrade !== "C")
+      .sort((a, b) => ((b.arbitrage ? 2 : 0) + (b.cross || []).length) - ((a.arbitrage ? 2 : 0) + (a.cross || []).length) || a.rank - b.rank)
+      .slice(0, 5);
+    const crossHtml = topCross
+      .map((g) => {
+        const badge = g.arbitrage ? `<span class="badge-new">${esc(g.arbitrage)}</span>` : `<span class="cross-chip">跨 ${(g.cross || []).length} 端</span>`;
+        return `<div class="matrix-item" data-detail-id="${esc(g.id)}">
+          ${iconHtml(g.name, g.iconUrl, g.type === "steam")}
+          <div class="matrix-info">
+            <b>#${g.rank} ${esc(g.name)}</b>
+            <small>${esc(g.category)} · ${esc(g.cloneGrade)}级 (${esc(g.cloneCycle)})</small>
+          </div>
+          ${badge}
+        </div>`;
+      })
+      .join("");
+
+    box.innerHTML = `
+      <div class="dash-card">
+        <h3>玩法赛道分布 <span>点击赛道跳转筛选</span></h3>
+        <div class="hbar-list">${catHtml}</div>
+      </div>
+      <div class="dash-card">
+        <h3>Unity 复刻可行性分布 <span>共 ${all.length} 款</span></h3>
+        <div class="donut-wrap">
+          <svg class="donut-svg" viewBox="0 0 156 156">
+            <circle cx="78" cy="78" r="${r}" fill="none" stroke="var(--card2)" stroke-width="18"/>
+            ${arcs}
+            <text x="78" y="74" text-anchor="middle" font-size="22" font-weight="700" fill="var(--text)">${doablePct}%</text>
+            <text x="78" y="94" text-anchor="middle" font-size="11" fill="var(--muted)">S/A 可复刻</text>
+          </svg>
+          <div class="donut-legend">${legendHtml}</div>
+        </div>
+      </div>
+      <div class="dash-card">
+        <h3>变现结构分布 <span>基于人气/畅销对照</span></h3>
+        <div class="hbar-list">${monHtml}</div>
+      </div>
+      <div class="dash-card">
+        <h3>高潜力搬运 / 跨端验证 Top 5 <span>点击看30天趋势</span></h3>
+        <div class="matrix-list">${crossHtml}</div>
+      </div>`;
+  }
+
   function renderPage1() {
     const all = state.data?.list || [];
     const list = filteredGames();
     const d = state.data || {};
     renderOpps(d.opportunities || []);
+
+    const isDash = state.viewMode === "dashboard";
+    $("#dashView").hidden = !isDash;
+    $("#sectorBoard").hidden = isDash;
+    document.querySelector(".filter-bar").hidden = isDash;
+    $("#listWrap").hidden = isDash;
+    if (isDash) {
+      renderDashboard(all);
+    }
     $("#kpiTotal").textContent = all.length;
     $("#kpiTotalSub").textContent = d.real ? `${d.snapshotDate} · ${d.historyDays || 1} 天` : "示例";
     const newCnt = all.filter((g) => matchSignal(g, "new")).length;
@@ -293,7 +419,7 @@
     }
 
     $("#creativeWall").hidden = true;
-    $("#listWrap").hidden = false;
+    $("#listWrap").hidden = isDash;
 
     $("#list").innerHTML = list
       .map((g, i) => {
@@ -715,6 +841,23 @@
   });
 
   // 第1页筛选与操作
+  $("#viewModeSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.classList.contains("active")) return;
+    $("#viewModeSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+    state.viewMode = b.dataset.mode;
+    renderPage1();
+  });
+  $("#dashView").addEventListener("click", (e) => {
+    const catRow = e.target.closest("[data-dash-cat]");
+    if (catRow) {
+      state.category = catRow.dataset.dashCat;
+      state.viewMode = "table";
+      $("#viewModeSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x.dataset.mode === "table"));
+      renderPage1();
+    }
+  });
+
   $("#typeTabs").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b || b.classList.contains("active")) return;

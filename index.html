@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=opp20" />
+  <link rel="stylesheet" href="styles.css?v=dash21" />
 </head>
 <body>
   <div class="shell">
@@ -50,7 +50,13 @@
       <!-- ==================== 第 1 页：爆款选品 ==================== -->
       <section id="page-1" class="page active">
         <header class="page-head">
-          <h2>爆款选品</h2>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <h2>爆款选品</h2>
+            <div class="seg" id="viewModeSeg">
+              <button data-mode="table" class="active">榜单列表</button>
+              <button data-mode="dashboard">数据看板</button>
+            </div>
+          </div>
           <div class="head-actions">
             <span id="mockBadge" class="badge" hidden>示例</span>
             <span id="realBadge" class="badge real" hidden>实时</span>
@@ -90,6 +96,8 @@
         </section>
 
         <section id="oppBar" class="opp-bar"></section>
+
+        <section id="dashView" class="dash-grid" hidden></section>
 
         <section id="sectorBoard" class="sector-board"></section>
 
@@ -447,10 +455,11 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=opp20"></script>
-  <script src="app.js?v=opp20"></script>
+  <script src="data/source.js?v=dash21"></script>
+  <script src="app.js?v=dash21"></script>
 </body>
 </html>
+
 
 
 
