@@ -1382,6 +1382,17 @@ class AppHandler(SimpleHTTPRequestHandler):
                     conn.commit()
                     return self.send_json({"ok": True, "file": {"file_id": fid, "filename": safe_name, "mime": mime, "rel_path": rel, "note": str(body.get("note") or "")}})
 
+                if parsed.path == "/api/system/upgrade":
+                    import subprocess, threading
+                    p = subprocess.run(["git", "pull", "--ff-only", "origin", "main"], cwd=ROOT_DIR, capture_output=True, text=True, timeout=60)
+                    if p.returncode != 0:
+                        return self.send_json({"ok": False, "error": (p.stderr or p.stdout or "更新失败")[:300]}, 400)
+                    out = (p.stdout or "").strip()
+                    need_restart = "Already up to date" not in out
+                    if need_restart:
+                        threading.Timer(1.0, lambda: os._exit(0)).start()
+                    return self.send_json({"ok": True, "updated": need_restart, "output": out[:200]})
+
                 if parsed.path == "/api/ai/batch-eval":
                     try:
                         res = run_batch_ai_eval(

@@ -996,6 +996,27 @@
   $("#openAiSettings").addEventListener("click", openAiModal);
   $("#openAiSettings2").addEventListener("click", openAiModal);
   $("#closeAiModal").addEventListener("click", () => ($("#aiModal").hidden = true));
+  $("#btnSystemUpgrade").addEventListener("click", async () => {
+    const btn = $("#btnSystemUpgrade");
+    btn.disabled = true;
+    btn.textContent = "正在拉取新版...";
+    try {
+      const res = await fetch("/api/system/upgrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+      if (!res.ok) {
+        alert("更新失败：" + (res.error || "未知错误"));
+      } else if (!res.updated) {
+        $("#aiCfgHint").textContent = "当前已经是最新版本";
+      } else {
+        $("#aiCfgHint").textContent = "已拉取新版，服务重启中，4 秒后自动刷新...";
+        setTimeout(() => location.reload(), 4500);
+        return;
+      }
+    } catch (e) {
+      alert("更新出错：" + e.message);
+    }
+    btn.disabled = false;
+    btn.textContent = "检查并更新系统";
+  });
   $("#aiSettingsForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     await DataSource.saveAiSettings({
