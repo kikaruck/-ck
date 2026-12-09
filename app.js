@@ -195,10 +195,49 @@
     return `<div class="monet-cell"><span class="pill ${cls}">${esc(s.label)}</span><small>${parts.join(" · ") || "&nbsp;"}</small></div>`;
   }
 
+  function renderOpps(opps) {
+    const box = $("#oppBar");
+    if (!box) return;
+    if (!opps || !opps.length) { box.innerHTML = ""; return; }
+    box.innerHTML = opps
+      .map(
+        (o) => `<button class="opp-card" data-detail-id="${esc(o.gameId)}">
+          ${iconHtml(o.name, o.iconUrl, state.type === "steam")}
+          <div style="min-width:0;flex:1">
+            <span class="opp-tag">${esc(o.tag)}</span>
+            <div class="opp-name">${esc(o.name)}</div>
+            <div class="opp-reason">${esc(o.reason)}</div>
+          </div>
+        </button>`
+      )
+      .join("");
+  }
+
+  function renderRankChartSvg(points, w = 480, h = 110) {
+    if (!points || !points.length) return `<div class="muted-sm">暂无历史快照</div>`;
+    const ranks = points.map((p) => p.rank);
+    const minR = Math.max(1, Math.min(...ranks) - 2);
+    const maxR = Math.max(...ranks) + 2;
+    const span = maxR - minR || 1;
+    const padX = 24, padY = 16;
+    const coords = points.map((p, i) => {
+      const x = points.length === 1 ? w / 2 : padX + (i / (points.length - 1)) * (w - padX * 2);
+      const y = padY + ((p.rank - minR) / span) * (h - padY * 2);
+      return { x, y, ...p };
+    });
+    const d = coords.map((c, i) => `${i ? "L" : "M"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+    const dots = coords.map((c) => `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4" fill="var(--accent)"/><text x="${c.x.toFixed(1)}" y="${(c.y - 7).toFixed(1)}" text-anchor="middle" font-size="11" fill="var(--text)">#${c.rank}</text>`).join("");
+    return `<svg class="hist-svg" viewBox="0 0 ${w} ${h}">
+      ${coords.length > 1 ? `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>` : ""}
+      ${dots}
+    </svg>`;
+  }
+
   function renderPage1() {
     const all = state.data?.list || [];
     const list = filteredGames();
     const d = state.data || {};
+    renderOpps(d.opportunities || []);
     $("#kpiTotal").textContent = all.length;
     $("#kpiTotalSub").textContent = d.real ? `${d.snapshotDate} · ${d.historyDays || 1} 天` : "示例";
     const newCnt = all.filter((g) => matchSignal(g, "new")).length;
@@ -340,6 +379,9 @@
         <div><h2>${esc(g.name)}</h2><p class="muted-sm">${esc(g.developer)} · ${esc(g.category)} · ${esc(g.monetization)} · ${esc(g.cloneCycle)}</p></div>
       </div>
       ${aiCard}
+      <div id="modalHistoryBox" class="hist-box">
+        <div class="hist-head"><b>历史排名趋势（近 30 天）</b><span class="muted-sm">加载中...</span></div>
+      </div>
       <div class="card" style="background:var(--card2);margin-bottom:12px">
         <div class="muted-sm" style="margin-bottom:4px">游戏简介 / 榜单信息</div>
         <div style="font-size:14px;line-height:1.6">${esc(g.summary || g.hook || g.desc)}</div>
@@ -352,6 +394,21 @@
       </div>`;
     $("#modal").hidden = false;
     $("#modalCloneBtn").onclick = () => { $("#modal").hidden = true; startCloneFromGame(g); };
+    fetch(`/api/game/history?board=${encodeURIComponent(g.type || state.type)}&gameId=${encodeURIComponent(g.id)}&days=30`)
+      .then((r) => r.json())
+      .then((h) => {
+        const box = $("#modalHistoryBox");
+        if (!box) return;
+        const pts = h.points || [];
+        const stat = pts.length
+          ? `在榜 ${h.daysOnChart} 天 · 最高 #${h.bestRank} · 最低 #${h.worstRank}`
+          : "暂无历史记录";
+        const pills = pts.slice(-10).map((p) => `<span class="hist-day">${esc(p.date.slice(5))}<b>#${p.rank}</b></span>`).join("");
+        box.innerHTML = `<div class="hist-head"><b>历史排名趋势（近 30 天）</b><span class="muted-sm">${stat}</span></div>
+          ${renderRankChartSvg(pts)}
+          <div class="hist-days">${pills}</div>`;
+      })
+      .catch(() => {});
   }
 
   // ==================== 第 2 页：体验与采集 ====================

@@ -696,7 +696,64 @@ def enrich_signals(conn, board, target_date, items, compare_days=1):
             sig["newList"] = lr["新游榜"]
         it["monetSignal"] = sig
 
-    return {"compareDate": cmp_date, "compareGap": cmp_gap, "historyDays": len(bdates)}
+    # 提炼本榜最值得关注的 3 个重点机会（零废话，直接给标的）
+    opps = []
+    used = set()
+    def pick_opp(tag, pred, sort_key, reason_fn):
+        cands = [x for x in items if x["id"] not in used and pred(x)]
+        if not cands:
+            return
+        cands.sort(key=sort_key)
+        g = cands[0]
+        used.add(g["id"])
+        opps.append({"tag": tag, "gameId": g["id"], "name": g["name"], "iconUrl": g.get("iconUrl", ""), "reason": reason_fn(g)})
+
+    pick_opp(
+        "飙升 / 新品轻度",
+        lambda x: x.get("cloneGrade") in ("S", "A") and (x.get("isNewEntry") or (x.get("change") or 0) > 0 or x.get("isNewProduct")),
+        lambda x: (0 if x.get("isNewEntry") else 1, -(x.get("change") or 0), x["rank"]),
+        lambda x: f"#{x['rank']} · {x.get('cloneGrade')}级 · " + ("新进榜" if x.get("isNewEntry") else (f"涨{x['change']}名" if (x.get("change") or 0) > 0 else (x.get("newReason") or "新品"))),
+    )
+    pick_opp(
+        "跨平台搬运机会",
+        lambda x: bool(x.get("arbitrage")),
+        lambda x: (0 if x.get("cloneGrade") == "S" else 1, x["rank"]),
+        lambda x: f"#{x['rank']} · {x['arbitrage']} · {x.get('category')} ({x.get('cloneCycle')})",
+    )
+    pick_opp(
+        "量收双优可复刻",
+        lambda x: x.get("cloneGrade") in ("S", "A") and (x.get("monetSignal") or {}).get("label") == "量收双优",
+        lambda x: (0 if x.get("cloneGrade") == "S" else 1, x["rank"]),
+        lambda x: f"#{x['rank']} · {x.get('cloneGrade')}级 · 畅销#{(x.get('monetSignal') or {}).get('gross') or '-'}",
+    )
+
+    return {"compareDate": cmp_date, "compareGap": cmp_gap, "historyDays": len(bdates), "opportunities": opps}
+
+
+def get_game_history(conn, board, game_id, days=30):
+    bdates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT snapshot_date FROM snapshots WHERE board_type = ? ORDER BY snapshot_date DESC LIMIT ?",
+        (board, days),
+    ).fetchall()]
+    bdates = list(reversed(bdates))
+    cache = {}
+    pts = []
+    for d in bdates:
+        rmap = board_rank_map(conn, board, d, cache)
+        if game_id in rmap:
+            pts.append({"date": d, "rank": rmap[game_id][0]})
+    ranks = [p["rank"] for p in pts]
+    return {
+        "ok": True,
+        "gameId": game_id,
+        "board": board,
+        "points": pts,
+        "daysOnChart": len(pts),
+        "bestRank": min(ranks) if ranks else None,
+        "worstRank": max(ranks) if ranks else None,
+        "latestRank": ranks[-1] if ranks else None,
+        "changeTotal": (ranks[0] - ranks[-1]) if len(ranks) >= 2 else 0,
+    }
 
 
 def build_rankings(conn, board_type, req_date, compare_days=1):
@@ -1240,6 +1297,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                     dates = list_dates(conn)
                     pcnt = conn.execute("SELECT count(*) FROM projects").fetchone()[0]
                     return self.send_json({"ok": True, "dates": dates, "hasData": len(dates) > 0, "projectCount": pcnt, "cloudRepo": load_cloud_cfg().get("repo", "")})
+
+                if parsed.path == "/api/game/history":
+                    btype = (qs.get("board") or ["douyin"])[0]
+                    gid = (qs.get("gameId") or [""])[0]
+                    try:
+                        days = int((qs.get("days") or ["30"])[0])
+                    except ValueError:
+                        days = 30
+                    return self.send_json(get_game_history(conn, btype, gid, days))
 
                 if parsed.path == "/api/rankings":
                     btype = (qs.get("type") or ["mini"])[0]

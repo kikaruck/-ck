@@ -134,6 +134,7 @@
         </div>
       </div>
       ${aiHtml}
+      <div id="mHistBox" style="background:var(--card2);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--muted)">加载历史排名...</div>
       <div style="font-size:14px;color:var(--muted);line-height:1.6">${esc(g.summary || g.hook || g.desc || "暂无简介")}</div>
       <div class="m-btn-row">
         <a class="m-sub-btn" href="${douyinUrl(g.name)}" target="_blank" rel="noopener">抖音视频</a>
@@ -142,6 +143,14 @@
       </div>
       <button id="msCloneBtn" class="m-primary-btn">发起复刻项目</button>
     `);
+    api(`/api/game/history?board=${encodeURIComponent(g.type || state.board)}&gameId=${encodeURIComponent(g.id)}&days=30`).then((h) => {
+      const box = $("#mHistBox");
+      if (!box) return;
+      const pts = h.points || [];
+      if (!pts.length) { box.textContent = "暂无历史排名记录"; return; }
+      const pills = pts.slice(-7).map((p) => `<span class="m-chip">${esc(p.date.slice(5))} #${p.rank}</span>`).join("");
+      box.innerHTML = `<div style="display:flex;justify-content:space-between;margin-bottom:6px"><b style="color:var(--text)">近 30 天排名</b><span>在榜 ${h.daysOnChart} 天 · 最高 #${h.bestRank}</span></div><div class="m-chips">${pills}</div>`;
+    }).catch(() => {});
     $("#msCloneBtn").onclick = async () => {
       await api("/api/projects", {
         method: "POST",
