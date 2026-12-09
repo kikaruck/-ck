@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=clean13" />
+  <link rel="stylesheet" href="styles.css?v=clean14" />
 </head>
 <body>
   <div class="shell">
@@ -26,7 +26,7 @@
         <button data-page="5"><span class="step-num">5</span><span>买量投放复盘</span></button>
       </nav>
 
-      <div class="proj-panel">
+      <div class="proj-panel" id="projPanel" hidden>
         <div class="proj-head">
           <span>当前复刻项目</span>
           <span id="projCount" class="mini-badge">0</span>
@@ -41,8 +41,6 @@
 
       <div class="side-foot">
         <button id="toggleTheme" class="side-btn">切换深色</button>
-        <button id="openSyncHelper" class="side-btn">粘贴导入</button>
-        <button id="btnCloudSync" class="side-btn">云端同步</button>
         <button id="openAiSettings" class="side-btn">AI 配置</button>
       </div>
     </aside>
@@ -57,7 +55,8 @@
             <span id="mockBadge" class="badge" hidden>示例</span>
             <span id="realBadge" class="badge real" hidden>实时</span>
             <select id="snapshotSelect" class="snap-select" hidden></select>
-            <button id="btnSyncLive" class="primary-btn">拉取今日榜单</button>
+            <button id="btnSyncLive" class="primary-btn">同步榜单</button>
+            <button id="openSyncHelper" class="tool-btn">粘贴</button>
             <button id="openAddGame" class="tool-btn">录入</button>
             <button id="downloadTpl" class="tool-btn">模板</button>
             <label class="tool-btn">导入CSV<input id="importCsv" type="file" accept=".csv" hidden /></label>
@@ -438,10 +437,11 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=clean13"></script>
-  <script src="app.js?v=clean13"></script>
+  <script src="data/source.js?v=clean14"></script>
+  <script src="app.js?v=clean14"></script>
 </body>
 </html>
+
 
 
 

@@ -72,6 +72,8 @@
     state.page = Number(n);
     document.querySelectorAll("#stepNav button").forEach((b) => b.classList.toggle("active", Number(b.dataset.page) === state.page));
     document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${state.page}`));
+    const pp = $("#projPanel");
+    if (pp) pp.hidden = state.page === 1;
     renderActiveStage();
   }
 
@@ -693,15 +695,19 @@
     const btn = $("#btnSyncLive");
     const old = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "⏳ 正在拉取今日真实热榜...";
+    btn.textContent = "同步中...";
     try {
+      const st = await fetch("/api/status").then((r) => r.json()).catch(() => ({}));
+      if (st.cloudRepo) {
+        await fetch("/api/sync/cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+      }
       const res = await DataSource.syncLiveCharts();
       state.snapshotDate = res.date || "";
       await loadRankings();
-      btn.textContent = `✓ 已同步 ${res.total} 款真实游戏`;
-      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 2200);
+      btn.textContent = `已同步 ${res.total} 款`;
+      setTimeout(() => { btn.textContent = old; btn.disabled = false; }, 1800);
     } catch (e) {
-      alert("拉取失败，请检查网络连接：" + e.message);
+      alert("同步失败，请检查网络连接：" + e.message);
       btn.textContent = old;
       btn.disabled = false;
     }
@@ -1051,35 +1057,6 @@
   }
   $("#toggleTheme").addEventListener("click", () => {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-  });
-
-  // 云端历史同步（GitHub Actions 每天采集，电脑关机也不漏）
-  $("#btnCloudSync").addEventListener("click", async () => {
-    const st = await fetch("/api/status").then((r) => r.json()).catch(() => ({}));
-    let repo = st.cloudRepo || "";
-    if (!repo) {
-      repo = prompt("请输入存放每日榜单的 GitHub 仓库（例如：yourname/aixing-rank，或直接粘贴仓库网址）：", "");
-      if (!repo || !repo.trim()) return;
-      await fetch("/api/cloud/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo: repo.trim() }) });
-    }
-    const btn = $("#btnCloudSync");
-    const old = btn.textContent;
-    btn.textContent = "⏳ 正在同步云端...";
-    btn.disabled = true;
-    try {
-      const res = await fetch("/api/sync/cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
-      if (!res.ok) {
-        alert("云端同步失败：" + (res.error || "未知错误") + "\n\n如果仓库名填错了，可以清空 data/cloud.json 后重新填写。");
-      } else if (!res.imported.length) {
-        alert(`云端仓库 ${res.repo} 共有 ${res.cloudDays} 天快照，本地已全部同步，无需补充。`);
-      } else {
-        alert(`已从云端补入 ${res.imported.length} 天历史：\n` + res.imported.map((x) => `${x.date}（${x.count} 条）`).join("\n"));
-        await loadRankings();
-      }
-    } finally {
-      btn.textContent = old;
-      btn.disabled = false;
-    }
   });
 
   // 启动初始化
