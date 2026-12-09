@@ -266,14 +266,14 @@
               <div class="tags">
                 <span class="tag">${esc(g.category)}</span>
                 ${showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag" style="color:var(--cyan)">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
-                <span class="tag">${esc(g.developer)}</span>
+                <span class="tag" title="${esc(g.developer)}">${esc(g.developer)}</span>
               </div>
             </div>
           </div>
           ${trendCell(g)}
           ${crossCell(g)}
           ${monetCell(g)}
-          <button class="clone-btn" data-clone-id="${esc(g.id)}">🚀 发起复刻 →</button>
+          <button class="clone-btn" data-clone-id="${esc(g.id)}">🚀 复刻</button>
         </li>`;
       })
       .join("");

@@ -150,7 +150,8 @@ code { background: var(--card2); padding: 1px 5px; border-radius: 4px; font-size
 .row .tags .tag { white-space: nowrap; }
 .row .tags .tag:last-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 160px; }
 .row .name-line { flex-wrap: nowrap; }
-.row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .name-line .pill { white-space: nowrap; flex-shrink: 0; }
+.row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 3em; }
 .row .game > div { min-width: 0; }
 
 .sector-board:empty { display: none; }
@@ -198,7 +199,7 @@ code { background: var(--card2); padding: 1px 5px; border-radius: 4px; font-size
 /* 列表 */
 .list-wrap { background: var(--card); border-radius: 16px; border: 1px solid var(--line); overflow: hidden; box-shadow: var(--shadow); }
 .list-head, .row {
-  display: grid; grid-template-columns: 46px 1.7fr 140px 150px 120px 118px;
+  display: grid; grid-template-columns: 36px minmax(260px, 2.4fr) 110px minmax(110px, 1fr) 105px 78px;
   align-items: center; gap: 10px; padding: 11px 14px;
 }
 .list-head { color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); background: var(--card2); font-weight: 600; }
