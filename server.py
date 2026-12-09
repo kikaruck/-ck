@@ -146,6 +146,12 @@ def init_db():
                 model TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS auth_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                username TEXT NOT NULL DEFAULT 'admin',
+                password TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         # 兼容旧库自动补列
@@ -1180,8 +1186,19 @@ class AppHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.end_headers()
 
+    def get_active_auth(self):
+        try:
+            with get_conn() as conn:
+                r = conn.execute("SELECT username, password FROM auth_settings WHERE id = 1").fetchone()
+                if r and r["password"]:
+                    return r["username"] or "admin", r["password"]
+        except Exception:
+            pass
+        return APP_USER, APP_PASS
+
     def check_auth(self):
-        if not APP_PASS:
+        exp_user, exp_pass = self.get_active_auth()
+        if not exp_pass:
             return True
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Basic "):
@@ -1189,7 +1206,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 decoded = base64.b64decode(auth[6:]).decode("utf-8", "ignore")
                 if ":" in decoded:
                     u, p = decoded.split(":", 1)
-                    if u == APP_USER and p == APP_PASS:
+                    if u == exp_user and p == exp_pass:
                         return True
             except Exception:
                 pass
@@ -1237,6 +1254,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/projects":
                     rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
                     return self.send_json({"projects": [serialize_project(conn, r) for r in rows]})
+
+                if parsed.path == "/api/auth/settings":
+                    u, p = self.get_active_auth()
+                    return self.send_json({"username": u, "hasPassword": bool(p)})
 
                 if parsed.path == "/api/ai/settings":
                     r = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
@@ -1455,6 +1476,20 @@ class AppHandler(SimpleHTTPRequestHandler):
                     conn.commit()
                     updated = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
                     return self.send_json({"ok": True, "project": serialize_project(conn, updated)})
+
+                if parsed.path == "/api/auth/settings":
+                    cur_u, cur_p = self.get_active_auth()
+                    new_u = str(body.get("username") or cur_u or "admin").strip()
+                    new_p = str(body.get("password") or "").strip() or cur_p
+                    conn.execute(
+                        """
+                        INSERT INTO auth_settings (id, username, password, updated_at) VALUES (1,?,?,?)
+                        ON CONFLICT(id) DO UPDATE SET username=excluded.username, password=excluded.password, updated_at=excluded.updated_at
+                        """,
+                        (new_u, new_p, datetime.now().isoformat()),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True, "username": new_u})
 
                 if parsed.path == "/api/ai/settings":
                     cur = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()

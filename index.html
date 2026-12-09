@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=ai16" />
+  <link rel="stylesheet" href="styles.css?v=auth17" />
 </head>
 <body>
   <div class="shell">
@@ -41,7 +41,7 @@
 
       <div class="side-foot">
         <button id="toggleTheme" class="side-btn">切换深色</button>
-        <button id="openAiSettings" class="side-btn">AI 配置</button>
+        <button id="openAiSettings" class="side-btn">系统设置</button>
       </div>
     </aside>
 
@@ -419,30 +419,36 @@
     </div>
   </div>
 
-  <!-- 弹窗：AI 模型配置 -->
+  <!-- 弹窗：系统设置（AI 模型 + 访问密码） -->
   <div id="aiModal" class="modal" hidden>
     <div class="modal-card">
       <button class="close" id="closeAiModal">×</button>
-      <h2 style="margin-bottom:6px">⚙️ 双模型 AI 配置（保存在本地数据库）</h2>
-      <p class="muted-sm" style="margin-bottom:14px">不填 Key 也可免费使用「零成本复制专业 Prompt」模式；填入 Key 后可在第 3 页一键直连生成。</p>
+      <h2 style="margin-bottom:12px">系统设置</h2>
       <form id="aiSettingsForm" class="form-grid">
-        <label class="full"><span>Gemini API Key（用于看截图拆解玩法）<b id="stGemini" class="tag"></b></span><input id="setGeminiKey" type="password" placeholder="AIza... (留空保持不变)" /></label>
+        <div class="full" style="font-size:13px;font-weight:700;color:var(--accent)">1. AI 模型配置</div>
+        <label class="full"><span>DeepSeek / 火山方舟 / OpenAI Base URL</span><input id="setLlmBase" value="https://ark.cn-beijing.volces.com/api/v3" /></label>
+        <label class="full"><span>API Key <b id="stLlm" class="tag"></b></span><input id="setLlmKey" type="password" placeholder="留空保持不变" /></label>
+        <label class="full"><span>模型名称</span><input id="setLlmModel" value="deepseek-v4-1-flash-261017" /></label>
+        <label class="full"><span>Gemini API Key（可选，看截图拆解）<b id="stGemini" class="tag"></b></span><input id="setGeminiKey" type="password" placeholder="留空保持不变" /></label>
         <label class="full"><span>Gemini 模型</span><input id="setGeminiModel" value="gemini-2.5-flash" /></label>
-        <label class="full"><span>DeepSeek / OpenAI 兼容 Base URL</span><input id="setLlmBase" value="https://api.deepseek.com/v1" /></label>
-        <label class="full"><span>DeepSeek / OpenAI API Key（用于策划、脚本、Unity C# 代码）<b id="stLlm" class="tag"></b></span><input id="setLlmKey" type="password" placeholder="sk-... (留空保持不变)" /></label>
-        <label class="full"><span>模型名称</span><input id="setLlmModel" value="deepseek-chat" /></label>
-        <div class="full form-actions">
+
+        <div class="full" style="font-size:13px;font-weight:700;color:var(--accent);margin-top:8px;padding-top:10px;border-top:1px solid var(--line)">2. 网站访问密码（修改后即时生效）</div>
+        <label><span>登录账号</span><input id="setAuthUser" value="admin" /></label>
+        <label><span>新密码 <b id="stAuth" class="tag"></b></span><input id="setAuthPass" type="password" placeholder="输入新密码（留空不变）" /></label>
+
+        <div class="full form-actions" style="margin-top:6px">
           <span id="aiCfgHint" class="save-hint"></span>
-          <button type="submit" class="primary-btn">保存配置</button>
+          <button type="submit" class="primary-btn">保存全部设置</button>
         </div>
       </form>
     </div>
   </div>
 
-  <script src="data/source.js?v=ai16"></script>
-  <script src="app.js?v=ai16"></script>
+  <script src="data/source.js?v=auth17"></script>
+  <script src="app.js?v=auth17"></script>
 </body>
 </html>
+
 
 
 

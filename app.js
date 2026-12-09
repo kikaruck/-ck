@@ -974,16 +974,22 @@
     $("#p3SaveHint").textContent = "✓ 已复制产出内容";
   });
 
-  // AI 配置弹窗
+  // 系统设置弹窗（AI 模型 + 网站访问密码）
   async function openAiModal() {
-    const cfg = await DataSource.getAiSettings();
+    const [cfg, auth] = await Promise.all([
+      DataSource.getAiSettings(),
+      fetch("/api/auth/settings").then((r) => r.json()).catch(() => ({ username: "admin", hasPassword: false })),
+    ]);
     $("#setGeminiModel").value = cfg.geminiModel || "gemini-2.5-flash";
-    $("#setLlmBase").value = cfg.llmBase || "https://api.deepseek.com/v1";
-    $("#setLlmModel").value = cfg.llmModel || "deepseek-chat";
+    $("#setLlmBase").value = cfg.llmBase || "https://ark.cn-beijing.volces.com/api/v3";
+    $("#setLlmModel").value = cfg.llmModel || "deepseek-v4-1-flash-261017";
     $("#stGemini").textContent = cfg.hasGeminiKey ? "已配置" : "未配置";
     $("#stLlm").textContent = cfg.hasLlmKey ? "已配置" : "未配置";
     $("#setGeminiKey").value = "";
     $("#setLlmKey").value = "";
+    $("#setAuthUser").value = auth.username || "admin";
+    $("#setAuthPass").value = "";
+    $("#stAuth").textContent = auth.hasPassword ? "已开启" : "未开启";
     $("#aiCfgHint").textContent = "";
     $("#aiModal").hidden = false;
   }
@@ -999,8 +1005,17 @@
       llmKey: $("#setLlmKey").value.trim(),
       llmModel: $("#setLlmModel").value.trim(),
     });
-    $("#aiCfgHint").textContent = "✓ 配置已保存到本地数据库";
-    setTimeout(() => ($("#aiModal").hidden = true), 700);
+    const newPass = $("#setAuthPass").value.trim();
+    const newUser = $("#setAuthUser").value.trim();
+    if (newPass || newUser) {
+      await fetch("/api/auth/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: newUser, password: newPass }),
+      });
+    }
+    $("#aiCfgHint").textContent = newPass ? "已保存（新密码立即生效，下次访问需用新密码）" : "设置已保存";
+    setTimeout(() => ($("#aiModal").hidden = true), 900);
   });
 
   // 第4页 Checklist & 提审日志
