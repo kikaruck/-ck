@@ -18,6 +18,7 @@ def main():
     today = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
     jobs = [
         ("appstore", lambda: server.fetch_apple_cn_chart("free", 50)),
+        ("appstore_grossing", lambda: [dict(x, type="appstore_grossing") for x in server.fetch_apple_cn_chart("grossing", 100)]),
         ("steam", server.fetch_steam_chart),
         ("googleplay", lambda: server.fetch_google_play_featured("US")),
         ("douyin", lambda: server.fetch_gravity_rank("douyin")),

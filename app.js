@@ -30,6 +30,8 @@
     cloneGrade: "",
     monetization: "",
     sortBy: "rank",
+    signal: "",
+    category: "",
     projects: [],
     activeProjectId: localStorage.getItem("dy_active_proj") || "",
     aiMod: "core",
@@ -75,7 +77,8 @@
 
   function renderProjectSidebar() {
     $("#projCount").textContent = state.projects.length;
-    $("#kpiProjects").textContent = state.projects.length;
+    const kp = $("#kpiProjects");
+    if (kp) kp.textContent = state.projects.length;
     const sel = $("#projectSelect");
     if (!state.projects.length) {
       sel.innerHTML = `<option value="">暂无复刻项目</option>`;
@@ -114,27 +117,107 @@
   }
 
   // ==================== 第 1 页：爆款选品 ====================
+  function matchSignal(g, sig) {
+    if (!sig) return true;
+    if (sig === "new") return g.isNewEntry;
+    if (sig === "rising") return (g.change || 0) >= 5;
+    if (sig === "cross") return (g.cross || []).filter((c) => c.board !== "appstore_grossing").length > 0;
+    if (sig === "money") return g.monetSignal && g.monetSignal.label === "量收双优";
+    if (sig === "light") return g.cloneCycle === "1-2周";
+    return true;
+  }
+
   function filteredGames() {
     const kw = state.keyword.trim().toLowerCase();
     let list = (state.data?.list || []).filter((g) => {
       if (state.cloneCycle && g.cloneCycle !== state.cloneCycle) return false;
       if (state.cloneGrade && g.cloneGrade !== state.cloneGrade) return false;
       if (state.monetization && g.monetization !== state.monetization) return false;
+      if (state.category && g.category !== state.category) return false;
+      if (!matchSignal(g, state.signal)) return false;
       if (!kw) return true;
       return [g.name, g.developer, g.category, g.hook, g.monetization, ...(g.tags || [])].join(" ").toLowerCase().includes(kw);
     });
-    if (state.sortBy !== "rank") {
-      list = [...list].sort((a, b) => (state.sortBy === "launchDays" ? a.launchDays - b.launchDays : (b[state.sortBy] || 0) - (a[state.sortBy] || 0)));
-    }
+    if (state.sortBy === "change") list = [...list].sort((a, b) => (b.isNewEntry ? 999 : b.change || 0) - (a.isNewEntry ? 999 : a.change || 0));
+    else if (state.sortBy === "cross") list = [...list].sort((a, b) => (b.cross || []).length - (a.cross || []).length || a.rank - b.rank);
+    else if (state.sortBy === "daysOnChart") list = [...list].sort((a, b) => (b.daysOnChart || 0) - (a.daysOnChart || 0) || a.rank - b.rank);
     return list;
   }
 
+  function renderSectors(all) {
+    const box = $("#sectorBoard");
+    if (!all.length || !state.data?.real) { box.innerHTML = ""; return; }
+    const m = {};
+    all.forEach((g) => {
+      const k = g.category || "其它";
+      const s = (m[k] = m[k] || { name: k, total: 0, fresh: 0, top10: 0, cycle: g.cloneCycle });
+      s.total++;
+      if (g.isNewEntry) s.fresh++;
+      if (g.rank <= 10) s.top10++;
+    });
+    const rows = Object.values(m).sort((a, b) => b.total - a.total);
+    const n = all.length;
+    box.innerHTML = `<div class="sector-head"><b>📊 赛道看板</b><span class="muted-sm">本榜 ${n} 款按玩法归类 · 点击筛选 · 占比高 = 赛道热但拥挤，新面孔多 = 还有空位</span>${state.category ? `<button class="link-btn" data-sector="">清除筛选</button>` : ""}</div>
+      <div class="sector-grid">${rows
+        .map((s) => {
+          const pct = Math.round((s.total / n) * 100);
+          return `<button class="sector-chip ${state.category === s.name ? "active" : ""}" data-sector="${esc(s.name)}">
+            <div class="sc-top"><span>${esc(s.name)}</span><b>${s.total}</b></div>
+            <div class="sc-bar"><i style="width:${pct}%"></i></div>
+            <div class="sc-meta">占 ${pct}% · 前10名 ${s.top10} 款${s.fresh ? ` · <em>新进 ${s.fresh}</em>` : ""}</div>
+          </button>`;
+        })
+        .join("")}</div>`;
+  }
+
+  function trendCell(g) {
+    const d = state.data || {};
+    let chg;
+    if (g.isNewEntry) chg = `<span class="badge-new">🆕 新进榜</span>`;
+    else if (!d.compareDate) chg = `<span class="muted-sm">首日快照</span>`;
+    else if (g.change === null || g.change === undefined) chg = `<span class="badge-new">重新上榜</span>`;
+    else if (g.change > 0) chg = `<span class="up">▲${g.change}</span>`;
+    else if (g.change < 0) chg = `<span class="down">▼${-g.change}</span>`;
+    else chg = `<span class="muted-sm">持平</span>`;
+    const hist = (g.rankHistory || []).length > 1 ? spark(g.trend, 70, 22) : "";
+    return `<div class="trend-cell">
+      <div class="tc-top">${chg}${hist}</div>
+      <small>在榜 ${g.daysOnChart || 1} 天 · 最高 #${g.bestRank || g.rank}</small>
+    </div>`;
+  }
+
+  function crossCell(g) {
+    const list = (g.cross || []).filter((c) => c.board !== "appstore_grossing");
+    if (!list.length) return `<div class="cross-cell"><span class="muted-sm">仅本榜</span></div>`;
+    return `<div class="cross-cell">${list.map((c) => `<span class="cross-chip" title="${esc(c.label)} 榜第 ${c.rank} 名">${esc(c.label)} #${c.rank}</span>`).join("")}</div>`;
+  }
+
+  function monetCell(g) {
+    const s = g.monetSignal;
+    if (!s) return `<div class="monet-cell"><span class="pill mix">${esc(g.monetization || "—")}</span></div>`;
+    const cls = s.level === "high" ? "s" : s.level === "mid" ? "a" : "c";
+    const parts = [];
+    if (s.pop) parts.push(`人气 #${s.pop}`);
+    if (s.gross) parts.push(`${s.grossLabel || "畅销"} #${s.gross}`);
+    if (s.newList) parts.push(`新游 #${s.newList}`);
+    return `<div class="monet-cell"><span class="pill ${cls}">${esc(s.label)}</span><small>${parts.join(" · ") || "&nbsp;"}</small></div>`;
+  }
+
   function renderPage1() {
+    const all = state.data?.list || [];
     const list = filteredGames();
-    $("#kpiTotal").textContent = list.length;
-    $("#kpiRecommend").textContent = list.filter((g) => g.cloneGrade === "S" || g.cloneGrade === "A").length + " 款";
-    $("#kpiFast").textContent = list.filter((g) => g.cloneCycle === "1-2周").length + " 款";
-    $("#kpiProjects").textContent = state.projects.length;
+    const d = state.data || {};
+    $("#kpiTotal").textContent = all.length;
+    $("#kpiTotalSub").textContent = d.real ? `快照 ${d.snapshotDate} · 已积累 ${d.historyDays || 1} 天` : "示例数据";
+    const newCnt = all.filter((g) => g.isNewEntry).length;
+    $("#kpiNew").textContent = d.compareDate ? newCnt + " 款" : "—";
+    $("#kpiNewSub").textContent = d.compareDate ? `对比 ${d.compareDate}（${d.compareGap} 天前）` : "需积累 2 天以上数据";
+    $("#kpiRising").textContent = d.compareDate ? all.filter((g) => (g.change || 0) >= 5).length + " 款" : "—";
+    $("#kpiRisingSub").textContent = d.compareDate ? "名次上升 5 名及以上" : "需积累 2 天以上数据";
+    $("#kpiCross").textContent = all.filter((g) => matchSignal(g, "cross")).length + " 款";
+    $("#kpiMoney").textContent = all.filter((g) => matchSignal(g, "money")).length + " 款";
+    document.querySelectorAll(".kpi[data-signal]").forEach((k) => k.classList.toggle("active", k.dataset.signal === state.signal));
+    renderSectors(all);
 
     if (state.type === "creatives") {
       $("#listWrap").hidden = true;
@@ -171,35 +254,25 @@
     $("#list").innerHTML = list
       .map((g, i) => {
         const gCls = (g.cloneGrade || "B").toLowerCase();
-        const mCls = g.monetization === "IAA" ? "iaa" : g.monetization === "IAP" ? "iap" : "mix";
-        const growthCls = g.creativeGrowth >= 0 ? "up" : "down";
-        const isMini = g.type === "douyin" || g.type === "wechat" || g.type === "googleplay";
-        const uaCol = g.activeCreatives > 0
-          ? `<div class="metric">${fmt(g.activeCreatives)} <span class="${growthCls}" style="font-size:11px">${g.creativeGrowth >= 0 ? "+" : ""}${g.creativeGrowth}%</span><small>7日新增 +${fmt(g.newCreatives7d)}</small></div>`
-          : `<div class="metric"><a href="${douyinUrl(g.name)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--cyan);text-decoration:none;font-size:12px">♪ 查抖音买量视频</a><small>${isMini ? esc((g.tags || []).slice(0, 2).join(" ")) : `上线 ${g.launchDays} 天`}</small></div>`;
-        const pLabel = (PLATFORM_INFO[g.type] || {}).label || "实时榜";
-        const heatCol = g.plays > 0
-          ? `<div class="metric">${fmt(g.heat)}<small>播放 ${fmt(g.plays)}</small></div>`
-          : `<div class="metric">Top #${g.rank}${g.change ? ` <span class="${g.change > 0 ? "up" : "down"}" style="font-size:11px">${g.change > 0 ? "▲" + g.change : "▼" + -g.change}</span>` : ""}<small>${esc(pLabel)}${g.type === "googleplay" ? "" : " 实时榜"}</small></div>`;
+        const showTags = g.type === "douyin" || g.type === "wechat" || g.type === "googleplay" || g.type === "steam";
         return `<li class="row" data-detail-id="${esc(g.id)}">
-          <span class="rank ${i < 3 ? "top" : ""}">${i + 1}</span>
+          <span class="rank ${g.rank <= 3 ? "top" : ""}">${g.rank || i + 1}</span>
           <div class="game">${iconHtml(g.name, g.iconUrl, g.type === "steam")}
             <div>
               <div class="name-line">
                 <span class="name">${esc(g.name)}</span>
-                <span class="pill ${gCls}">${esc(g.cloneGrade || "A")}级 · ${esc(g.cloneCycle || "1-2周")}</span>
-                <span class="pill ${mCls}">${esc(g.monetization)}</span>
+                <span class="pill ${gCls}" title="按名称/简介关键词的粗略评估，仅供参考">${esc(g.cloneGrade || "B")}级 · ${esc(g.cloneCycle || "待评估")}</span>
               </div>
               <div class="tags">
                 <span class="tag">${esc(g.category)}</span>
-                ${isMini ? (g.tags || []).map((t) => `<span class="tag" style="color:var(--cyan)">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
+                ${showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag" style="color:var(--cyan)">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
                 <span class="tag">${esc(g.developer)}</span>
               </div>
             </div>
           </div>
-          ${uaCol}
-          ${heatCol}
-          ${spark(g.trend)}
+          ${trendCell(g)}
+          ${crossCell(g)}
+          ${monetCell(g)}
           <button class="clone-btn" data-clone-id="${esc(g.id)}">🚀 发起复刻 →</button>
         </li>`;
       })
@@ -568,6 +641,7 @@
     if (!b || b.classList.contains("active")) return;
     $("#typeTabs").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
     state.type = b.dataset.type;
+    state.category = "";
     loadRankings();
   });
   $("#periodSeg").addEventListener("click", (e) => {
@@ -580,6 +654,20 @@
   $("#search").addEventListener("input", (e) => { state.keyword = e.target.value; renderPage1(); });
   $("#cloneCycle").addEventListener("change", (e) => { state.cloneCycle = e.target.value; renderPage1(); });
   $("#cloneGrade").addEventListener("change", (e) => { state.cloneGrade = e.target.value; renderPage1(); });
+  $("#signalFilter").addEventListener("change", (e) => { state.signal = e.target.value; renderPage1(); });
+  document.querySelectorAll(".kpi[data-signal]").forEach((k) =>
+    k.addEventListener("click", () => {
+      state.signal = state.signal === k.dataset.signal ? "" : k.dataset.signal;
+      $("#signalFilter").value = state.signal;
+      renderPage1();
+    })
+  );
+  $("#sectorBoard").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sector]");
+    if (!b) return;
+    state.category = state.category === b.dataset.sector ? "" : b.dataset.sector;
+    renderPage1();
+  });
   $("#monetization").addEventListener("change", (e) => { state.monetization = e.target.value; renderPage1(); });
   $("#sortBy").addEventListener("change", (e) => { state.sortBy = e.target.value; renderPage1(); });
   $("#snapshotSelect").addEventListener("change", (e) => {

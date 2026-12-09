@@ -181,7 +181,7 @@ def classify_game(btype, name, category, summary, launch_days, price_cny=None, d
         ("射击FPS", ("射击", "枪战", "精英", "三角洲", "暗区", "吃鸡", "狙击", "FPS", "Counter-Strike", "PUBG"), "重度不建议", "IAP"),
         ("重度竞技/RPG", ("王者", "原神", "星穹铁道", "鸣潮", "逆水寒", "燕云", "永劫", "梦幻西游", "第五人格", "火影", "英雄联盟", "恋与", "开放世界", "MMO"), "重度不建议", "IAP"),
     ]
-    matched_cat = category if category and category != "游戏" else "综合游戏"
+    matched_cat = category if category and category not in ("游戏", "小游戏", "Google Play 游戏", "Steam 游戏", "综合游戏") else "未归类"
     cycle = "1-2月"
     mon = "买断制" if (btype == "steam" and price_cny and price_cny > 0) else ("IAA" if btype in ("douyin", "wechat", "tiktok") else "混变")
 
@@ -486,7 +486,152 @@ def fetch_steam_chart():
     return items
 
 
-def build_rankings(conn, board_type, req_date):
+SIGNAL_BOARDS = ("appstore", "appstore_grossing", "googleplay", "steam", "douyin", "wechat", "tiktok")
+BOARD_LABEL = {"appstore": "iOS", "appstore_grossing": "iOS畅销", "googleplay": "GP", "steam": "Steam", "douyin": "抖音", "wechat": "微信", "tiktok": "TikTok"}
+POP_LISTS = ("热门榜", "人气榜", "畅玩榜")
+
+
+def norm_name(name):
+    s = str(name or "").lower()
+    s = re.split(r"\s+[-—–|]\s+", s)[0]
+    s = re.sub(r"[\s:：·\-—_()（）!！?？,，.。'’\"“”《》【】\[\]™®]", "", s)
+    return s
+
+
+def board_rank_map(conn, board, date, cache):
+    key = (board, date)
+    if key not in cache:
+        rows = conn.execute(
+            "SELECT game_id, name FROM snapshots WHERE snapshot_date = ? AND board_type = ? ORDER BY heat DESC",
+            (date, board),
+        ).fetchall()
+        cache[key] = {r["game_id"]: (i + 1, r["name"]) for i, r in enumerate(rows)}
+    return cache[key]
+
+
+def parse_list_ranks(tags):
+    out = {}
+    for t in tags or []:
+        m = re.match(r"^(.+?)#(\d+)$", str(t))
+        if m:
+            out[m.group(1)] = int(m.group(2))
+    return out
+
+
+def enrich_signals(conn, board, target_date, items, compare_days=1):
+    """给榜单补充立项信号：排名趋势、在榜天数、最高名次、新进榜、跨平台验证、变现信号。"""
+    cache = {}
+    bdates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT snapshot_date FROM snapshots WHERE board_type = ? AND snapshot_date <= ? ORDER BY snapshot_date DESC",
+        (board, target_date),
+    ).fetchall()]
+    prev_date = bdates[1] if len(bdates) > 1 else None
+    cmp_date = None
+    if len(bdates) > 1:
+        if compare_days <= 1:
+            cmp_date = prev_date
+        else:
+            t = datetime.strptime(target_date, "%Y-%m-%d")
+            cands = [d for d in bdates[1:] if (t - datetime.strptime(d, "%Y-%m-%d")).days >= compare_days]
+            cmp_date = cands[0] if cands else bdates[-1]
+    cmp_gap = (datetime.strptime(target_date, "%Y-%m-%d") - datetime.strptime(cmp_date, "%Y-%m-%d")).days if cmp_date else 0
+
+    hist_dates = list(reversed(bdates[:7]))
+    hist_maps = {d: board_rank_map(conn, board, d, cache) for d in hist_dates}
+    cmp_map = board_rank_map(conn, board, cmp_date, cache) if cmp_date else {}
+    prev_map = board_rank_map(conn, board, prev_date, cache) if prev_date else {}
+
+    # 在榜天数 & 历史最高名次（全部历史）
+    day_count, best_rank = {}, {}
+    for d in bdates:
+        for gid, (rk, _) in board_rank_map(conn, board, d, cache).items():
+            day_count[gid] = day_count.get(gid, 0) + 1
+            best_rank[gid] = min(best_rank.get(gid, 9999), rk)
+
+    # 其它平台同日（或最近一天）的名字索引
+    cross_idx = {}
+    for ob in SIGNAL_BOARDS:
+        if ob == board:
+            continue
+        od = conn.execute(
+            "SELECT max(snapshot_date) FROM snapshots WHERE board_type = ? AND snapshot_date <= ?", (ob, target_date)
+        ).fetchone()[0]
+        if not od:
+            continue
+        idx = {}
+        for gid, (rk, nm) in board_rank_map(conn, ob, od, cache).items():
+            n = norm_name(nm)
+            if n and n not in idx:
+                idx[n] = rk
+        cross_idx[ob] = idx
+
+    def find_cross(n, idx):
+        if n in idx:
+            return idx[n]
+        if len(n) >= 3:
+            for k, rk in idx.items():
+                if len(k) >= 3 and (k.startswith(n) or n.startswith(k)):
+                    return rk
+        return None
+
+    for it in items:
+        gid = it["id"]
+        ranks = [hist_maps[d][gid][0] for d in hist_dates if gid in hist_maps[d]]
+        it["rankHistory"] = ranks
+        it["trend"] = [101 - r for r in ranks] if len(ranks) > 1 else [101 - it["rank"]] * 2
+        if cmp_date:
+            it["change"] = (cmp_map[gid][0] - it["rank"]) if gid in cmp_map else None
+        else:
+            it["change"] = 0
+        it["isNewEntry"] = bool(prev_date) and gid not in prev_map
+        it["daysOnChart"] = day_count.get(gid, 1)
+        it["bestRank"] = best_rank.get(gid, it["rank"])
+
+        n = norm_name(it["name"])
+        cross = []
+        for ob, idx in cross_idx.items():
+            rk = find_cross(n, idx) if n else None
+            if rk:
+                cross.append({"board": ob, "label": BOARD_LABEL.get(ob, ob), "rank": rk})
+        it["cross"] = cross
+
+        # 变现信号：人气榜 vs 畅销榜
+        lr = parse_list_ranks(it.get("tags"))
+        pop = None
+        gross = lr.get("畅销榜")
+        for k in POP_LISTS:
+            if k in lr:
+                pop = lr[k] if pop is None else min(pop, lr[k])
+        if board in ("appstore", "googleplay"):
+            pop = it["rank"]
+            g2 = next((c["rank"] for c in cross if c["board"] == "appstore_grossing"), None)
+            gross = g2
+        if board == "steam":
+            price = str(it.get("developer") or "").replace("Steam · ", "")
+            sig = {"label": "买断 " + price if "¥" in price else "免费游玩", "level": "mid"}
+        elif pop and gross:
+            sig = {"label": "量收双优", "level": "high"}
+        elif gross:
+            sig = {"label": "强付费", "level": "high"}
+        elif pop and board in ("douyin", "wechat"):
+            sig = {"label": "偏广告变现", "level": "mid"}
+        elif pop:
+            sig = {"label": "未进畅销榜", "level": "low"}
+        else:
+            sig = {"label": "新品观察" if "新游榜" in lr else "—", "level": "low"}
+        sig["pop"], sig["gross"] = pop, gross
+        if board in ("appstore", "googleplay"):
+            sig["grossLabel"] = "iOS畅销"
+            if sig["label"] == "未进畅销榜":
+                sig["label"] = "未进iOS畅销榜"
+        if "新游榜" in lr:
+            sig["newList"] = lr["新游榜"]
+        it["monetSignal"] = sig
+
+    return {"compareDate": cmp_date, "compareGap": cmp_gap, "historyDays": len(bdates)}
+
+
+def build_rankings(conn, board_type, req_date, compare_days=1):
     dates = list_dates(conn)
     if not dates:
         return {"empty": True, "availableDates": [], "list": []}
@@ -603,6 +748,10 @@ def build_rankings(conn, board_type, req_date):
         item["rank"] = idx + 1
         item["change"] = prev_map[item["id"]]["rank"] - item["rank"] if (prev_date and item["id"] in prev_map) else 0
 
+    meta = {}
+    if board_type in SIGNAL_BOARDS and items:
+        meta = enrich_signals(conn, board_type, target_date, items, compare_days)
+
     return {
         "empty": False,
         "mock": False,
@@ -612,6 +761,7 @@ def build_rankings(conn, board_type, req_date):
         "availableDates": dates,
         "updatedAt": datetime.now().isoformat(),
         "list": items,
+        **meta,
     }
 
 
@@ -762,6 +912,7 @@ def run_live_sync(conn):
     results, errors = {}, []
     jobs = [
         ("appstore", lambda: fetch_apple_cn_chart("free", 50)),
+        ("appstore_grossing", lambda: [dict(x, type="appstore_grossing") for x in fetch_apple_cn_chart("grossing", 100)]),
         ("steam", fetch_steam_chart),
         ("googleplay", lambda: fetch_google_play_featured("US")),
         ("douyin", lambda: fetch_gravity_rank("douyin")),
@@ -901,7 +1052,11 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/rankings":
                     btype = (qs.get("type") or ["mini"])[0]
                     req_date = (qs.get("date") or [""])[0]
-                    return self.send_json(build_rankings(conn, btype, req_date))
+                    try:
+                        cmp_days = int((qs.get("compare") or ["1"])[0])
+                    except ValueError:
+                        cmp_days = 1
+                    return self.send_json(build_rankings(conn, btype, req_date, cmp_days))
 
                 if parsed.path == "/api/meta":
                     w = [r["game_id"] for r in conn.execute("SELECT game_id FROM watchlist").fetchall()]

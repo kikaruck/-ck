@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=gray2" />
+  <link rel="stylesheet" href="styles.css?v=sig8" />
 </head>
 <body>
   <div class="shell">
@@ -79,10 +79,11 @@
         </div>
 
         <section class="kpi-bar">
-          <div class="kpi"><span class="kpi-label">当前在榜游戏</span><b id="kpiTotal">-</b></div>
-          <div class="kpi"><span class="kpi-label">S/A 级推荐复刻</span><b id="kpiRecommend" class="accent">-</b></div>
-          <div class="kpi"><span class="kpi-label">1-2周可出包 (IAA)</span><b id="kpiFast">-</b></div>
-          <div class="kpi"><span class="kpi-label">进行中复刻项目</span><b id="kpiProjects">0</b></div>
+          <div class="kpi"><span class="kpi-label">当前在榜游戏</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="new"><span class="kpi-label">🆕 新进榜</span><b id="kpiNew" class="accent">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="rising"><span class="kpi-label">🚀 飙升（↑≥5名）</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="cross"><span class="kpi-label">✅ 跨平台验证</span><b id="kpiCross">-</b><small class="kpi-sub">同时上了其它平台榜单</small></div>
+          <div class="kpi clickable" data-signal="money"><span class="kpi-label">💰 量收双优</span><b id="kpiMoney">-</b><small class="kpi-sub">人气榜 + 畅销榜都在</small></div>
         </section>
 
         <section class="controls">
@@ -95,13 +96,23 @@
             <button data-type="tiktok">🎵 TikTok</button>
           </div>
           <div class="seg" id="periodSeg">
-            <button data-period="day" class="active">实时榜</button>
-            <button data-period="week">周趋势</button>
+            <button data-period="day" class="active">对比上次</button>
+            <button data-period="week">对比 7 天前</button>
           </div>
         </section>
 
+        <section id="sectorBoard" class="sector-board"></section>
+
         <section class="filter-bar">
           <input id="search" type="search" placeholder="搜索游戏 / 厂商 / 玩法 / 吸量钩子" />
+          <select id="signalFilter">
+            <option value="">全部信号</option>
+            <option value="new">🆕 新进榜</option>
+            <option value="rising">🚀 飙升 ≥5名</option>
+            <option value="cross">✅ 跨平台验证</option>
+            <option value="money">💰 量收双优</option>
+            <option value="light">⚡ 轻度可复刻</option>
+          </select>
           <select id="cloneCycle">
             <option value="">全部复刻周期</option>
             <option value="1-2周">⚡ 1-2周可出包</option>
@@ -123,9 +134,9 @@
           </select>
           <select id="sortBy">
             <option value="rank">默认排行</option>
-            <option value="creativeGrowth">按放量涨幅</option>
-            <option value="activeCreatives">按在投素材</option>
-            <option value="launchDays">按上线最新</option>
+            <option value="change">按名次上涨</option>
+            <option value="cross">按跨平台数</option>
+            <option value="daysOnChart">按在榜天数</option>
           </select>
         </section>
 
@@ -134,10 +145,10 @@
         <section id="listWrap" class="list-wrap">
           <div class="list-head">
             <span>排名</span>
-            <span>游戏 / 复刻评估</span>
-            <span>在投 / 7日新增素材</span>
-            <span>热度与播放</span>
-            <span>趋势</span>
+            <span>游戏 / 玩法</span>
+            <span>名次趋势</span>
+            <span>跨平台在榜</span>
+            <span>变现信号</span>
             <span>立项动作</span>
           </div>
           <ol id="list" class="list"></ol>
@@ -451,10 +462,12 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=auto6"></script>
-  <script src="app.js?v=auto6"></script>
+  <script src="data/source.js?v=sig8"></script>
+  <script src="app.js?v=sig8"></script>
 </body>
 </html>
+
+
 
 
 

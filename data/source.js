@@ -302,7 +302,7 @@
       }
       if (!forceMock && (await checkServer())) {
         const res = await apiFetch(
-          `/api/rankings?type=${encodeURIComponent(type)}&date=${encodeURIComponent(date)}`
+          `/api/rankings?type=${encodeURIComponent(type)}&date=${encodeURIComponent(date)}&compare=${period === "week" ? 7 : 1}`
         );
         if (!res.empty) return res;
         return getMockResponse(type === "appstore" || type === "douyin" ? "mini" : "app", period, res.availableDates || []);
