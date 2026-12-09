@@ -1222,6 +1222,15 @@ class AppHandler(SimpleHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         if not parsed.path.startswith("/api/"):
+            # 手机浏览器访问根路径时自动进入独立手机版 /m.html，PC 端保持原样不动
+            if parsed.path in ("/", "/index.html"):
+                qs = parse_qs(parsed.query)
+                ua = self.headers.get("User-Agent", "")
+                if "desktop" not in qs and re.search(r"Mobile|Android|iPhone|iPod|MicroMessenger", ua, re.I):
+                    self.send_response(302)
+                    self.send_header("Location", "/m.html")
+                    self.end_headers()
+                    return
             return super().do_GET()
 
         qs = parse_qs(parsed.query)

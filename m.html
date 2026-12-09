@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>艾星游科</title>
+  <link rel="stylesheet" href="m.css?v=1" />
+</head>
+<body>
+  <!-- 顶部极简栏 -->
+  <header class="m-top">
+    <div class="m-brand">
+      <span class="m-logo">♪</span>
+      <b>艾星游科</b>
+      <span id="mSnapTag" class="m-snap"></span>
+    </div>
+    <button id="mQuickSync" class="m-top-btn">同步</button>
+  </header>
+
+  <!-- ==================== Tab 1: 选品 ==================== -->
+  <main id="tab-rank" class="m-view active">
+    <div class="m-sticky">
+      <div class="m-search-wrap">
+        <input id="mSearch" type="search" placeholder="搜索游戏、玩法、题材..." />
+      </div>
+      <div class="m-scroll-row m-platforms" id="mPlatforms">
+        <button data-type="douyin" class="active">抖音</button>
+        <button data-type="wechat">微信</button>
+        <button data-type="appstore">App Store</button>
+        <button data-type="steam">Steam</button>
+        <button data-type="googleplay">Google Play</button>
+        <button data-type="tiktok">TikTok</button>
+      </div>
+      <div class="m-scroll-row m-pills" id="mSignals">
+        <button data-sig="" class="active">全部</button>
+        <button data-sig="light">轻度可复刻</button>
+        <button data-sig="arbitrage">搬运空窗</button>
+        <button data-sig="money">量收双优</button>
+        <button data-sig="new">新品/新进</button>
+        <button data-sig="cross">跨平台验证</button>
+      </div>
+    </div>
+
+    <div id="mRankStats" class="m-stats-line"></div>
+    <div id="mRankList" class="m-list"></div>
+    <div id="mRankEmpty" class="m-empty" hidden></div>
+  </main>
+
+  <!-- ==================== Tab 2: 项目 ==================== -->
+  <main id="tab-proj" class="m-view">
+    <div class="m-sec-head">
+      <h2>复刻项目</h2>
+      <button id="mNewProj" class="m-pill-btn">+ 新建</button>
+    </div>
+    <div id="mProjList" class="m-list"></div>
+    <div id="mProjEmpty" class="m-empty" hidden>暂无进行中的复刻项目，去「选品」挑一款发起吧</div>
+  </main>
+
+  <!-- ==================== Tab 3: 算账 (ROI 速算器) ==================== -->
+  <main id="tab-roi" class="m-view">
+    <div class="m-sec-head"><h2>IAA 回本速算器</h2></div>
+    <div class="m-card">
+      <div class="m-roi-out" id="mRoiOut"></div>
+      <div class="m-form-2">
+        <label><span>CPI 成本 (元)</span><input id="mrCpi" type="number" step="0.1" value="1.5" /></label>
+        <label><span>eCPM (元)</span><input id="mrEcpm" type="number" step="1" value="45" /></label>
+        <label><span>首日广告 IPU</span><input id="mrIpu" type="number" step="1" value="8" /></label>
+        <label><span>次日留存 (%)</span><input id="mrD1" type="number" step="1" value="35" /></label>
+        <label><span>7日留存 (%)</span><input id="mrD7" type="number" step="1" value="12" /></label>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== Tab 4: 设置 ==================== -->
+  <main id="tab-set" class="m-view">
+    <div class="m-sec-head"><h2>系统与数据</h2></div>
+
+    <div class="m-card m-action-list">
+      <button id="mBtnSync" class="m-act-row"><span>同步今日最新榜单</span><em id="mSyncHint">拉取 5 平台</em></button>
+      <button id="mBtnAiEval" class="m-act-row"><span>AI 批量评估当前榜</span><em id="mAiHint">永久缓存</em></button>
+      <button id="mBtnTheme" class="m-act-row"><span>界面主题</span><em id="mThemeHint">浅色 / 深色</em></button>
+      <button id="mBtnUpgrade" class="m-act-row"><span>检查并更新系统</span><em id="mUpgHint">从 GitHub 拉新</em></button>
+      <a href="/?desktop=1" class="m-act-row"><span>切换到电脑完整版</span><em>PC 视图</em></a>
+    </div>
+
+    <div class="m-card" style="margin-top:12px">
+      <h3 style="margin-bottom:10px;font-size:15px">AI 模型与访问密码</h3>
+      <form id="mSetForm" class="m-form-1">
+        <label><span>API Base URL</span><input id="msBase" /></label>
+        <label><span>API Key <b id="msKeySt" class="m-tag"></b></span><input id="msKey" type="password" placeholder="留空保持不变" /></label>
+        <label><span>模型 ID</span><input id="msModel" /></label>
+        <label><span>网站登录账号</span><input id="msUser" /></label>
+        <label><span>修改网站密码 <b id="msAuthSt" class="m-tag"></b></span><input id="msPass" type="password" placeholder="留空保持不变" /></label>
+        <button type="submit" class="m-primary-btn">保存设置</button>
+        <div id="msMsg" class="m-msg"></div>
+      </form>
+    </div>
+  </main>
+
+  <!-- 底部抽屉：游戏详情 / 项目详情 -->
+  <div id="mSheetMask" class="m-mask" hidden>
+    <div class="m-sheet">
+      <div class="m-sheet-bar"><span class="m-handle"></span><button id="mSheetClose" class="m-x">×</button></div>
+      <div id="mSheetBody" class="m-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 底部原生 App 导航栏 -->
+  <nav class="m-tabbar" id="mTabbar">
+    <button data-tab="rank" class="active"><span class="m-ic">▤</span><span>选品</span></button>
+    <button data-tab="proj"><span class="m-ic">◫</span><span>项目</span></button>
+    <button data-tab="roi"><span class="m-ic">◎</span><span>算账</span></button>
+    <button data-tab="set"><span class="m-ic">⚙</span><span>设置</span></button>
+  </nav>
+
+  <script src="m.js?v=1"></script>
+</body>
+</html>
