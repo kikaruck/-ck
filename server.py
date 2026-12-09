@@ -20,8 +20,10 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
-HOST = "127.0.0.1"
-PORT = 8080
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8080"))
+APP_USER = os.environ.get("APP_USER", "admin")
+APP_PASS = os.environ.get("APP_PASS", "")
 
 DEFAULT_UNITY_CHECKLIST = [
     {"id": "u1", "group": "Unity WebGL 体积与内存红线", "text": "开启 IL2CPP + Strip Engine Code（Medium/High）裁剪未用模块", "done": False},
@@ -1178,7 +1180,29 @@ class AppHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.end_headers()
 
+    def check_auth(self):
+        if not APP_PASS:
+            return True
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode("utf-8", "ignore")
+                if ":" in decoded:
+                    u, p = decoded.split(":", 1)
+                    if u == APP_USER and p == APP_PASS:
+                        return True
+            except Exception:
+                pass
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="Aixing Assistant"')
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write("需要登录：请输入管理员账号和密码".encode("utf-8"))
+        return False
+
     def do_GET(self):
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         if not parsed.path.startswith("/api/"):
             return super().do_GET()
@@ -1237,6 +1261,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 500)
 
     def do_POST(self):
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         if not parsed.path.startswith("/api/"):
             return self.send_json({"error": "Method not allowed"}, 405)
@@ -1389,6 +1415,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 500)
 
     def do_PUT(self):
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         if not parsed.path.startswith("/api/"):
             return self.send_json({"error": "Method not allowed"}, 405)
@@ -1475,6 +1503,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 500)
 
     def do_DELETE(self):
+        if not self.check_auth():
+            return
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         try:
