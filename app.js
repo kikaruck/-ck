@@ -329,19 +329,26 @@
   function openGameDetail(id) {
     const g = (state.data?.list || []).find((x) => x.id === id);
     if (!g) return;
+    const aiCard = g.aiEvaluated
+      ? `<div class="card" style="background:var(--accent-soft);border-color:var(--accent);margin-bottom:12px">
+          <div style="font-size:13px;font-weight:700;color:var(--accent);margin-bottom:6px">AI 立项评估：${esc(g.cloneGrade)}级 · ${esc(g.cloneCycle)} · ${esc(g.category)}${g.aiTheme ? ` · ${esc(g.aiTheme)}` : ""} · ${esc(g.monetization)}</div>
+          <div style="font-size:14px;line-height:1.6">${esc(g.aiComment || "已完成分类与周期评估")}</div>
+        </div>`
+      : "";
     $("#modalBody").innerHTML = `
-      <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px">${iconHtml(g.name, g.iconUrl)}
-        <div><h2>${esc(g.name)}</h2><p class="muted-sm">${esc(g.developer)} · ${esc(g.category)} · ${esc(g.monetization)} · 复刻周期 ${esc(g.cloneCycle)}</p></div>
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:14px">${iconHtml(g.name, g.iconUrl, g.type === "steam")}
+        <div><h2>${esc(g.name)}</h2><p class="muted-sm">${esc(g.developer)} · ${esc(g.category)} · ${esc(g.monetization)} · ${esc(g.cloneCycle)}</p></div>
       </div>
+      ${aiCard}
       <div class="card" style="background:var(--card2);margin-bottom:12px">
-        <div class="muted-sm" style="margin-bottom:4px">游戏简介 / 买量卖点</div>
-        <div style="font-size:13px;line-height:1.6">${esc(g.summary || g.hook || g.desc)}</div>
+        <div class="muted-sm" style="margin-bottom:4px">游戏简介 / 榜单信息</div>
+        <div style="font-size:14px;line-height:1.6">${esc(g.summary || g.hook || g.desc)}</div>
       </div>
       <div class="form-actions">
-        ${g.storeUrl ? `<a class="tool-btn" href="${esc(g.storeUrl)}" target="_blank" rel="noopener">📱 商店主页</a>` : ""}
-        <a class="tool-btn" href="${douyinUrl(g.name)}" target="_blank" rel="noopener">♪ 抖音看视频</a>
-        <a class="tool-btn" href="${ccUrl(g.name)}" target="_blank" rel="noopener">🎯 巨量创意</a>
-        <button id="modalCloneBtn" class="primary-btn">🚀 发起复刻项目 →</button>
+        ${g.storeUrl ? `<a class="tool-btn" href="${esc(g.storeUrl)}" target="_blank" rel="noopener">商店主页</a>` : ""}
+        <a class="tool-btn" href="${douyinUrl(g.name)}" target="_blank" rel="noopener">抖音视频</a>
+        <a class="tool-btn" href="${ccUrl(g.name)}" target="_blank" rel="noopener">巨量创意</a>
+        <button id="modalCloneBtn" class="primary-btn">发起复刻</button>
       </div>`;
     $("#modal").hidden = false;
     $("#modalCloneBtn").onclick = () => { $("#modal").hidden = true; startCloneFromGame(g); };
@@ -560,12 +567,12 @@
 
   function exportCsv() {
     const list = filteredGames();
-    const header = ["排名", "游戏名称", "复刻推荐度", "复刻周期", "分类", "变现", "在投素材", "热度值", "吸量钩子"];
+    const header = ["排名", "游戏名称", "AI评级", "复刻周期", "玩法分类", "题材", "变现", "搬运机会", "AI立项点评", "厂商"];
     const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = list.map((g, i) => [i + 1, g.name, g.cloneGrade, g.cloneCycle, g.category, g.monetization, g.activeCreatives, g.heat, g.hook].map(cell).join(","));
+    const rows = list.map((g, i) => [i + 1, g.name, g.cloneGrade, g.cloneCycle, g.category, g.aiTheme || "", g.monetization, g.arbitrage || "", g.aiComment || g.hook || "", g.developer].map(cell).join(","));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\uFEFF" + [header.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8;" }));
-    a.download = `抖音选品_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `艾星选品_${state.type}_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   }
 
