@@ -800,10 +800,18 @@ def run_cloud_sync(conn):
     branch = str(cfg.get("branch") or "main").strip() or "main"
     if not repo:
         return {"ok": False, "error": "还没配置云端仓库", "imported": []}
-    api = f"https://api.github.com/repos/{repo}/contents/history?ref={branch}"
-    req = urllib.request.Request(api, headers={"User-Agent": "aixing-assistant", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=25) as resp:
-        files = json.loads(resp.read().decode("utf-8"))
+    raw_base = f"https://raw.githubusercontent.com/{repo}/{branch}/history"
+    headers = {"User-Agent": "aixing-assistant", "Cache-Control": "no-cache"}
+    try:
+        # 优先读日期索引（raw 文件，不受 GitHub API 每小时 60 次限制）
+        with urllib.request.urlopen(urllib.request.Request(f"{raw_base}/index.json?t={int(time.time())}", headers=headers), timeout=25) as resp:
+            cloud_dates = json.loads(resp.read().decode("utf-8")).get("dates", [])
+        files = [{"name": f"{d}.json", "download_url": f"{raw_base}/{d}.json"} for d in cloud_dates]
+    except Exception:
+        api = f"https://api.github.com/repos/{repo}/contents/history?ref={branch}"
+        req = urllib.request.Request(api, headers={"User-Agent": "aixing-assistant", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            files = json.loads(resp.read().decode("utf-8"))
     local_dates = set(list_dates(conn))
     imported = []
     for f in sorted(files, key=lambda x: x.get("name", "")):
@@ -1197,6 +1205,12 @@ class AppHandler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # 用 pythonw 后台静默运行时没有控制台，把输出写到日志文件，避免报错
+    if sys.stdout is None or sys.stderr is None:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        _log = open(os.path.join(DATA_DIR, "server.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or _log
+        sys.stderr = sys.stderr or _log
     init_db()
     import threading
     threading.Thread(target=auto_sync_loop, daemon=True).start()

@@ -44,6 +44,11 @@ def main():
         )
     print(f"已写入 {path}")
 
+    # 维护日期索引，本地助手通过它知道云端有哪些天（避开 GitHub API 频率限制）
+    dates = sorted(f[:10] for f in os.listdir(HIST_DIR) if f.endswith(".json") and f[:4].isdigit())
+    with open(os.path.join(HIST_DIR, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"dates": dates}, f)
+
 
 if __name__ == "__main__":
     main()

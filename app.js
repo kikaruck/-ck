@@ -986,5 +986,25 @@
   (async function init() {
     applyTheme(localStorage.getItem("dy_theme") || "light");
     await Promise.all([loadRankings(), refreshProjects()]);
+    // 打开网页就自动同步：先补云端历史，今天还没数据再拉一次实时榜
+    try {
+      const st = await fetch("/api/status").then((r) => r.json());
+      let changed = false;
+      if (st.cloudRepo) {
+        const cr = await fetch("/api/sync/cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json());
+        if (cr.ok && cr.imported && cr.imported.length) changed = true;
+      }
+      const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+      if (!(st.dates || []).includes(today)) {
+        await DataSource.syncLiveCharts();
+        changed = true;
+      }
+      if (changed) {
+        state.snapshotDate = "";
+        await loadRankings();
+      }
+    } catch (e) {
+      console.warn("自动同步失败", e);
+    }
   })();
 })();
