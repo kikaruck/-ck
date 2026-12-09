@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=sig11" />
+  <link rel="stylesheet" href="styles.css?v=clean13" />
 </head>
 <body>
   <div class="shell">
@@ -40,10 +40,10 @@
       </div>
 
       <div class="side-foot">
-        <button id="toggleTheme" class="side-btn">🌙 切换深色模式</button>
-        <button id="openSyncHelper" class="side-btn accent">📋 粘贴榜单入库</button>
-        <button id="btnCloudSync" class="side-btn">☁️ 同步云端历史</button>
-        <button id="openAiSettings" class="side-btn">⚙️ AI 模型配置</button>
+        <button id="toggleTheme" class="side-btn">切换深色</button>
+        <button id="openSyncHelper" class="side-btn">粘贴导入</button>
+        <button id="btnCloudSync" class="side-btn">云端同步</button>
+        <button id="openAiSettings" class="side-btn">AI 配置</button>
       </div>
     </aside>
 
@@ -52,48 +52,36 @@
       <!-- ==================== 第 1 页：爆款选品 ==================== -->
       <section id="page-1" class="page active">
         <header class="page-head">
-          <div>
-            <h2>1. 爆款选品发现</h2>
-            <p class="sub">筛选 Unity 团队 1-2 周可快速复刻、买量能起量的抖音小游戏</p>
-          </div>
+          <h2>爆款选品</h2>
           <div class="head-actions">
-            <span id="mockBadge" class="badge" hidden>示例数据</span>
-            <span id="realBadge" class="badge real" hidden>真实实时榜单</span>
+            <span id="mockBadge" class="badge" hidden>示例</span>
+            <span id="realBadge" class="badge real" hidden>实时</span>
             <select id="snapshotSelect" class="snap-select" hidden></select>
-            <button id="btnSyncLive" class="primary-btn" title="拉取今日中国区免费游戏榜Top50+畅销榜Top50真实数据">🔄 拉取今日真实榜单</button>
-            <button id="openAddGame" class="tool-btn accent-btn">+ 录入新品</button>
-            <button id="downloadTpl" class="tool-btn">↓ 模板</button>
-            <label class="tool-btn">↑ 导入CSV<input id="importCsv" type="file" accept=".csv" hidden /></label>
-            <button id="exportCsv" class="tool-btn">↓ 导出</button>
+            <button id="btnSyncLive" class="primary-btn">拉取今日榜单</button>
+            <button id="openAddGame" class="tool-btn">录入</button>
+            <button id="downloadTpl" class="tool-btn">模板</button>
+            <label class="tool-btn">导入CSV<input id="importCsv" type="file" accept=".csv" hidden /></label>
+            <button id="exportCsv" class="tool-btn">导出</button>
             <button id="refresh" class="icon-btn" title="刷新">⟳</button>
           </div>
         </header>
 
-        <!-- 免费真实选品入口 -->
-        <div class="source-bar">
-          <span>免费真实选品源：</span>
-          <a href="https://www.douyin.com/search/%E6%8A%96%E9%9F%B3%E5%B0%8F%E6%B8%B8%E6%88%8F%E7%83%AD%E9%97%A8" target="_blank" rel="noopener">♪ 抖音小游戏热门搜索</a>
-          <a href="https://cc.oceanengine.com/inspiration/creative-radar/video" target="_blank" rel="noopener">🎯 巨量创意（免费看爆款视频）</a>
-          <a href="https://www.dataeye.com/" target="_blank" rel="noopener">📊 DataEye 买量榜</a>
-          <button id="quickSyncBtn" class="link-btn">📋 复制粘贴榜单文字一键入库</button>
-        </div>
-
         <section class="kpi-bar">
-          <div class="kpi"><span class="kpi-label">当前在榜游戏</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="new"><span class="kpi-label">🆕 新品 / 新进榜</span><b id="kpiNew" class="accent">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="rising" id="kpiRisingCard"><span class="kpi-label" id="kpiRisingLabel">🚀 飙升（↑≥5名）</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="cross"><span class="kpi-label">✅ 跨平台验证</span><b id="kpiCross">-</b><small class="kpi-sub">同时上了其它平台榜单</small></div>
-          <div class="kpi clickable" data-signal="money"><span class="kpi-label">💰 量收双优</span><b id="kpiMoney">-</b><small class="kpi-sub">人气榜 + 畅销榜都在</small></div>
+          <div class="kpi"><span class="kpi-label">在榜游戏</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="new"><span class="kpi-label">新品 / 新进榜</span><b id="kpiNew">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="rising" id="kpiRisingCard"><span class="kpi-label" id="kpiRisingLabel">飙升</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="cross"><span class="kpi-label">跨平台验证</span><b id="kpiCross">-</b></div>
+          <div class="kpi clickable" data-signal="money"><span class="kpi-label">量收双优</span><b id="kpiMoney">-</b></div>
         </section>
 
         <section class="controls">
           <div class="tabs" id="typeTabs">
-            <button data-type="appstore" class="active">🍎 App Store</button>
-            <button data-type="steam">🎮 Steam</button>
-            <button data-type="googleplay">🤖 Google Play</button>
-            <button data-type="douyin">♪ 抖音</button>
-            <button data-type="wechat">💬 微信</button>
-            <button data-type="tiktok">🎵 TikTok</button>
+            <button data-type="appstore" class="active">App Store</button>
+            <button data-type="steam">Steam</button>
+            <button data-type="googleplay">Google Play</button>
+            <button data-type="douyin">抖音</button>
+            <button data-type="wechat">微信</button>
+            <button data-type="tiktok">TikTok</button>
           </div>
           <div class="seg" id="periodSeg">
             <button data-period="day" class="active">对比上次</button>
@@ -104,38 +92,38 @@
         <section id="sectorBoard" class="sector-board"></section>
 
         <section class="filter-bar">
-          <input id="search" type="search" placeholder="搜索游戏 / 厂商 / 玩法 / 吸量钩子" />
+          <input id="search" type="search" placeholder="搜索游戏、厂商、玩法" />
           <select id="signalFilter">
             <option value="">全部信号</option>
-            <option value="new">🆕 新品 / 新进榜</option>
-            <option value="rising">🚀 飙升 ≥5名</option>
-            <option value="cross">✅ 跨平台验证</option>
-            <option value="money">💰 量收双优</option>
-            <option value="light">⚡ 轻度可复刻</option>
+            <option value="new">新品 / 新进榜</option>
+            <option value="rising">飙升 ≥5名</option>
+            <option value="cross">跨平台验证</option>
+            <option value="money">量收双优</option>
+            <option value="light">轻度可复刻</option>
           </select>
           <select id="cloneCycle">
-            <option value="">全部复刻周期</option>
-            <option value="1-2周">⚡ 1-2周可出包</option>
-            <option value="1-2月">1-2月中度</option>
-            <option value="重度不建议">重度不建议</option>
+            <option value="">全部周期</option>
+            <option value="1-2周">1-2周</option>
+            <option value="1-2月">1-2月</option>
+            <option value="重度不建议">重度</option>
             <option value="待评估">待评估</option>
           </select>
           <select id="cloneGrade">
-            <option value="">全部推荐度</option>
-            <option value="S">S级 必跟</option>
-            <option value="A">A级 可换皮</option>
-            <option value="B">B级 观望</option>
+            <option value="">全部评级</option>
+            <option value="S">S级</option>
+            <option value="A">A级</option>
+            <option value="B">B级</option>
           </select>
           <select id="monetization">
             <option value="">全部变现</option>
-            <option value="IAA">IAA (纯广告)</option>
+            <option value="IAA">IAA</option>
             <option value="混变">混变</option>
-            <option value="IAP">IAP (内购)</option>
+            <option value="IAP">IAP</option>
           </select>
           <select id="sortBy">
             <option value="rank">默认排行</option>
-            <option value="change">按名次上涨</option>
-            <option value="cross">按跨平台数</option>
+            <option value="change">按上涨</option>
+            <option value="cross">按跨平台</option>
             <option value="daysOnChart">按在榜天数</option>
           </select>
         </section>
@@ -165,14 +153,11 @@
         </div>
         <div id="p2Content">
           <header class="page-head">
-            <div>
-              <h2>2. 体验与资料采集 · <span id="p2Title">-</span></h2>
-              <p class="sub">记录试玩手感、关键截图、广告点位与爆款素材链接（合规采集，供下一步 AI 拆解）</p>
-            </div>
+            <h2>体验与采集 · <span id="p2Title">-</span></h2>
             <div class="head-actions">
-              <a id="p2Douyin" class="tool-btn" target="_blank" rel="noopener">♪ 抖音搜视频</a>
-              <a id="p2Cc" class="tool-btn" target="_blank" rel="noopener">🎯 巨量创意</a>
-              <button class="primary-btn" data-goto="3">下一步：交给 AI 拆解 →</button>
+              <a id="p2Douyin" class="tool-btn" target="_blank" rel="noopener">抖音视频</a>
+              <a id="p2Cc" class="tool-btn" target="_blank" rel="noopener">巨量创意</a>
+              <button class="primary-btn" data-goto="3">下一步：AI 拆解</button>
             </div>
           </header>
 
@@ -226,17 +211,14 @@
         </div>
         <div id="p3Content">
           <header class="page-head">
-            <div>
-              <h2>3. AI 拆解与 Unity (C#) 复刻 · <span id="p3Title">-</span></h2>
-              <p class="sub">双模型架构：Gemini 看截图拆解玩法 + DeepSeek/OpenAI 生成换皮案、JSON 数值表与 Unity C# 骨架</p>
-            </div>
+            <h2>AI 拆解复刻 · <span id="p3Title">-</span></h2>
             <div class="head-actions">
               <select id="aiProvider" class="snap-select">
-                <option value="gemini">视觉拆解：Gemini (带截图)</option>
-                <option value="llm">代码与策划：DeepSeek / OpenAI</option>
+                <option value="gemini">Gemini (视觉)</option>
+                <option value="llm">DeepSeek / OpenAI</option>
               </select>
-              <button id="openAiSettings2" class="tool-btn">⚙️ 配置 Key</button>
-              <button class="primary-btn" data-goto="4">下一步：Unity 打包上架 →</button>
+              <button id="openAiSettings2" class="tool-btn">配置 Key</button>
+              <button class="primary-btn" data-goto="4">下一步：打包上架</button>
             </div>
           </header>
 
@@ -274,13 +256,10 @@
         </div>
         <div id="p4Content">
           <header class="page-head">
-            <div>
-              <h2>4. Unity WebGL 打包与抖音小游戏上架 · <span id="p4Title">-</span></h2>
-              <p class="sub">针对 Unity 转抖音小游戏的首包体积、iOS 内存防闪退、StarkSDK 接入与防同质化提审清单</p>
-            </div>
+            <h2>Unity 打包上架 · <span id="p4Title">-</span></h2>
             <div class="head-actions">
-              <span id="p4ProgressText" class="badge real">已完成 0/10</span>
-              <button class="primary-btn" data-goto="5">下一步：买量投放复盘 →</button>
+              <span id="p4ProgressText" class="badge real">0/10</span>
+              <button class="primary-btn" data-goto="5">下一步：买量投放</button>
             </div>
           </header>
 
@@ -320,12 +299,9 @@
         </div>
         <div id="p5Content">
           <header class="page-head">
-            <div>
-              <h2>5. 买量投放与 ROI 复盘 · <span id="p5Title">-</span></h2>
-              <p class="sub">测算 IAA/混变回本模型 · 编写前3秒吸量脚本 · 记录买量测绘数据</p>
-            </div>
+            <h2>买量投放与复盘 · <span id="p5Title">-</span></h2>
             <div class="head-actions">
-              <button id="p5SaveBtn" class="tool-btn accent-btn">保存投放方案</button>
+              <button id="p5SaveBtn" class="primary-btn">保存方案</button>
             </div>
           </header>
 
@@ -462,10 +438,12 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=sig11"></script>
-  <script src="app.js?v=sig11"></script>
+  <script src="data/source.js?v=clean13"></script>
+  <script src="app.js?v=clean13"></script>
 </body>
 </html>
+
+
 
 
 

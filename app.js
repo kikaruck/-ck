@@ -150,31 +150,19 @@
     const m = {};
     all.forEach((g) => {
       const k = g.category || "其它";
-      const s = (m[k] = m[k] || { name: k, total: 0, fresh: 0, top10: 0, cycle: g.cloneCycle });
-      s.total++;
-      if (g.isNewEntry) s.fresh++;
-      if (g.rank <= 10) s.top10++;
+      m[k] = (m[k] || 0) + 1;
     });
-    const rows = Object.values(m).sort((a, b) => b.total - a.total);
-    const n = all.length;
-    box.innerHTML = `<div class="sector-head"><b>📊 赛道看板</b><span class="muted-sm">本榜 ${n} 款按玩法归类 · 点击筛选 · 占比高 = 赛道热但拥挤，新面孔多 = 还有空位</span>${state.category ? `<button class="link-btn" data-sector="">清除筛选</button>` : ""}</div>
-      <div class="sector-grid">${rows
-        .map((s) => {
-          const pct = Math.round((s.total / n) * 100);
-          return `<button class="sector-chip ${state.category === s.name ? "active" : ""}" data-sector="${esc(s.name)}">
-            <div class="sc-top"><span>${esc(s.name)}</span><b>${s.total}</b></div>
-            <div class="sc-bar"><i style="width:${pct}%"></i></div>
-            <div class="sc-meta">占 ${pct}% · 前10名 ${s.top10} 款${s.fresh ? ` · <em>新进 ${s.fresh}</em>` : ""}</div>
-          </button>`;
-        })
-        .join("")}</div>`;
+    const rows = Object.entries(m).sort((a, b) => b[1] - a[1]);
+    box.innerHTML =
+      `<button class="sector-chip ${!state.category ? "active" : ""}" data-sector="">全部 <span>${all.length}</span></button>` +
+      rows.map(([name, cnt]) => `<button class="sector-chip ${state.category === name ? "active" : ""}" data-sector="${esc(name)}">${esc(name)} <span>${cnt}</span></button>`).join("");
   }
 
   function trendCell(g) {
     const d = state.data || {};
     let chg;
-    if (g.isNewEntry) chg = `<span class="badge-new">🆕 新进榜</span>`;
-    else if (!d.compareDate) chg = g.isNewProduct ? `<span class="badge-new">🆕 ${esc(g.newReason || "新品")}</span>` : `<span class="muted-sm">今日首次记录</span>`;
+    if (g.isNewEntry) chg = `<span class="badge-new">新进榜</span>`;
+    else if (!d.compareDate) chg = g.isNewProduct ? `<span class="badge-new">${esc(g.newReason || "新品")}</span>` : `<span class="muted-sm">首次记录</span>`;
     else if (g.change === null || g.change === undefined) chg = `<span class="badge-new">重新上榜</span>`;
     else if (g.change > 0) chg = `<span class="up">▲${g.change}</span>`;
     else if (g.change < 0) chg = `<span class="down">▼${-g.change}</span>`;
@@ -208,28 +196,27 @@
     const list = filteredGames();
     const d = state.data || {};
     $("#kpiTotal").textContent = all.length;
-    $("#kpiTotalSub").textContent = d.real ? `快照 ${d.snapshotDate} · 已积累 ${d.historyDays || 1} 天` : "示例数据";
+    $("#kpiTotalSub").textContent = d.real ? `${d.snapshotDate} · ${d.historyDays || 1} 天` : "示例";
     const newCnt = all.filter((g) => matchSignal(g, "new")).length;
     const prodCnt = all.filter((g) => g.isNewProduct).length;
     const entryCnt = all.filter((g) => g.isNewEntry).length;
-    $("#kpiNew").textContent = newCnt + " 款";
-    $("#kpiNewSub").textContent = d.compareDate ? `新品 ${prodCnt} · 较 ${d.compareDate} 新进 ${entryCnt}` : (prodCnt ? "近期上线 / 上了新游榜" : "本平台暂无上线时间信息");
+    $("#kpiNew").textContent = newCnt;
+    $("#kpiNewSub").textContent = d.compareDate ? `新品 ${prodCnt} · 新进 ${entryCnt}` : "";
     const rc = $("#kpiRisingCard");
     if (d.compareDate) {
       rc.dataset.signal = "rising";
-      $("#kpiRisingLabel").textContent = "🚀 飙升（↑≥5名）";
-      $("#kpiRising").textContent = all.filter((g) => (g.change || 0) >= 5).length + " 款";
-      $("#kpiRisingSub").textContent = `对比 ${d.compareDate}（${d.compareGap} 天前）`;
+      $("#kpiRisingLabel").textContent = "飙升 (↑≥5)";
+      $("#kpiRising").textContent = all.filter((g) => (g.change || 0) >= 5).length;
+      $("#kpiRisingSub").textContent = `较 ${d.compareDate}`;
     } else {
-      // 历史不足 2 天时，先显示今天就有意义的指标
       rc.dataset.signal = "light";
-      $("#kpiRisingLabel").textContent = "⚡ 轻度可复刻";
-      $("#kpiRising").textContent = all.filter((g) => g.cloneCycle === "1-2周").length + " 款";
-      $("#kpiRisingSub").textContent = "飙升榜明天起自动出现";
+      $("#kpiRisingLabel").textContent = "轻度可复刻";
+      $("#kpiRising").textContent = all.filter((g) => g.cloneCycle === "1-2周").length;
+      $("#kpiRisingSub").textContent = "";
     }
     if (state.signal === "rising" && !d.compareDate) { state.signal = ""; $("#signalFilter").value = ""; }
-    $("#kpiCross").textContent = all.filter((g) => matchSignal(g, "cross")).length + " 款";
-    $("#kpiMoney").textContent = all.filter((g) => matchSignal(g, "money")).length + " 款";
+    $("#kpiCross").textContent = all.filter((g) => matchSignal(g, "cross")).length;
+    $("#kpiMoney").textContent = all.filter((g) => matchSignal(g, "money")).length;
     document.querySelectorAll(".kpi[data-signal]").forEach((k) => k.classList.toggle("active", k.dataset.signal === state.signal));
     renderSectors(all);
 
@@ -279,7 +266,7 @@
               </div>
               <div class="tags">
                 <span class="tag">${esc(g.category)}</span>
-                ${showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag" style="color:var(--cyan)">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
+                ${showTags ? (g.tags || []).filter((t) => /#/.test(t)).slice(0, 2).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : `<span class="tag">上线${g.launchDays}天</span>`}
                 <span class="tag" title="${esc(g.developer)}">${esc(g.developer)}</span>
               </div>
             </div>
@@ -287,7 +274,7 @@
           ${trendCell(g)}
           ${crossCell(g)}
           ${monetCell(g)}
-          <button class="clone-btn" data-clone-id="${esc(g.id)}">🚀 复刻</button>
+          <button class="clone-btn" data-clone-id="${esc(g.id)}">复刻</button>
         </li>`;
       })
       .join("");
@@ -824,7 +811,7 @@
     setTimeout(() => $("#pasteInput").focus(), 50);
   }
   $("#openSyncHelper").addEventListener("click", openSyncModal);
-  $("#quickSyncBtn").addEventListener("click", openSyncModal);
+  if ($("#quickSyncBtn")) $("#quickSyncBtn").addEventListener("click", openSyncModal);
   $("#closeSync").addEventListener("click", () => ($("#syncModal").hidden = true));
   $("#pasteInput").addEventListener("input", updatePastePreview);
   $("#pastePlatform").addEventListener("change", updatePastePreview);
@@ -1060,7 +1047,7 @@
   function applyTheme(t) {
     document.documentElement.dataset.theme = t;
     localStorage.setItem("dy_theme", t);
-    $("#toggleTheme").textContent = t === "dark" ? "☀️ 切换浅色模式" : "🌙 切换深色模式";
+    $("#toggleTheme").textContent = t === "dark" ? "切换浅色" : "切换深色";
   }
   $("#toggleTheme").addEventListener("click", () => {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
