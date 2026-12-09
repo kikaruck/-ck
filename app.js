@@ -119,7 +119,7 @@
   // ==================== 第 1 页：爆款选品 ====================
   function matchSignal(g, sig) {
     if (!sig) return true;
-    if (sig === "new") return g.isNewEntry;
+    if (sig === "new") return g.isNewEntry || g.isNewProduct;
     if (sig === "rising") return (g.change || 0) >= 5;
     if (sig === "cross") return (g.cross || []).filter((c) => c.board !== "appstore_grossing").length > 0;
     if (sig === "money") return g.monetSignal && g.monetSignal.label === "量收双优";
@@ -174,7 +174,7 @@
     const d = state.data || {};
     let chg;
     if (g.isNewEntry) chg = `<span class="badge-new">🆕 新进榜</span>`;
-    else if (!d.compareDate) chg = `<span class="muted-sm">首日快照</span>`;
+    else if (!d.compareDate) chg = g.isNewProduct ? `<span class="badge-new">🆕 ${esc(g.newReason || "新品")}</span>` : `<span class="muted-sm">今日首次记录</span>`;
     else if (g.change === null || g.change === undefined) chg = `<span class="badge-new">重新上榜</span>`;
     else if (g.change > 0) chg = `<span class="up">▲${g.change}</span>`;
     else if (g.change < 0) chg = `<span class="down">▼${-g.change}</span>`;
@@ -209,11 +209,25 @@
     const d = state.data || {};
     $("#kpiTotal").textContent = all.length;
     $("#kpiTotalSub").textContent = d.real ? `快照 ${d.snapshotDate} · 已积累 ${d.historyDays || 1} 天` : "示例数据";
-    const newCnt = all.filter((g) => g.isNewEntry).length;
-    $("#kpiNew").textContent = d.compareDate ? newCnt + " 款" : "—";
-    $("#kpiNewSub").textContent = d.compareDate ? `对比 ${d.compareDate}（${d.compareGap} 天前）` : "需积累 2 天以上数据";
-    $("#kpiRising").textContent = d.compareDate ? all.filter((g) => (g.change || 0) >= 5).length + " 款" : "—";
-    $("#kpiRisingSub").textContent = d.compareDate ? "名次上升 5 名及以上" : "需积累 2 天以上数据";
+    const newCnt = all.filter((g) => matchSignal(g, "new")).length;
+    const prodCnt = all.filter((g) => g.isNewProduct).length;
+    const entryCnt = all.filter((g) => g.isNewEntry).length;
+    $("#kpiNew").textContent = newCnt + " 款";
+    $("#kpiNewSub").textContent = d.compareDate ? `新品 ${prodCnt} · 较 ${d.compareDate} 新进 ${entryCnt}` : (prodCnt ? "近期上线 / 上了新游榜" : "本平台暂无上线时间信息");
+    const rc = $("#kpiRisingCard");
+    if (d.compareDate) {
+      rc.dataset.signal = "rising";
+      $("#kpiRisingLabel").textContent = "🚀 飙升（↑≥5名）";
+      $("#kpiRising").textContent = all.filter((g) => (g.change || 0) >= 5).length + " 款";
+      $("#kpiRisingSub").textContent = `对比 ${d.compareDate}（${d.compareGap} 天前）`;
+    } else {
+      // 历史不足 2 天时，先显示今天就有意义的指标
+      rc.dataset.signal = "light";
+      $("#kpiRisingLabel").textContent = "⚡ 轻度可复刻";
+      $("#kpiRising").textContent = all.filter((g) => g.cloneCycle === "1-2周").length + " 款";
+      $("#kpiRisingSub").textContent = "飙升榜明天起自动出现";
+    }
+    if (state.signal === "rising" && !d.compareDate) { state.signal = ""; $("#signalFilter").value = ""; }
     $("#kpiCross").textContent = all.filter((g) => matchSignal(g, "cross")).length + " 款";
     $("#kpiMoney").textContent = all.filter((g) => matchSignal(g, "money")).length + " 款";
     document.querySelectorAll(".kpi[data-signal]").forEach((k) => k.classList.toggle("active", k.dataset.signal === state.signal));
@@ -279,7 +293,18 @@
       .join("");
     const emptyEl = $("#empty");
     emptyEl.hidden = list.length > 0;
-    if (!list.length) {
+    if (!list.length && all.length) {
+      emptyEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
+        <div style="font-weight:700;color:var(--text)">当前筛选条件下没有游戏</div>
+        <div class="muted-sm">本榜共 ${all.length} 款，试试放宽筛选条件</div>
+        <button class="tool-btn accent-btn" id="btnClearFilters">清除全部筛选</button>
+      </div>`;
+      $("#btnClearFilters").onclick = () => {
+        Object.assign(state, { signal: "", category: "", cloneCycle: "", cloneGrade: "", monetization: "", keyword: "" });
+        ["signalFilter", "cloneCycle", "cloneGrade", "monetization", "search"].forEach((id) => { const el = $("#" + id); if (el) el.value = ""; });
+        renderPage1();
+      };
+    } else if (!list.length) {
       const info = PLATFORM_INFO[state.type] || { label: state.type, url: "#", tip: "暂无数据" };
       emptyEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:10px">
         <div style="font-weight:700;color:var(--text)">${esc(info.label)} 榜单暂无本地真实数据</div>

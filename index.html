@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=sig10" />
+  <link rel="stylesheet" href="styles.css?v=sig11" />
 </head>
 <body>
   <div class="shell">
@@ -80,8 +80,8 @@
 
         <section class="kpi-bar">
           <div class="kpi"><span class="kpi-label">当前在榜游戏</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="new"><span class="kpi-label">🆕 新进榜</span><b id="kpiNew" class="accent">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="rising"><span class="kpi-label">🚀 飙升（↑≥5名）</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="new"><span class="kpi-label">🆕 新品 / 新进榜</span><b id="kpiNew" class="accent">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
+          <div class="kpi clickable" data-signal="rising" id="kpiRisingCard"><span class="kpi-label" id="kpiRisingLabel">🚀 飙升（↑≥5名）</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
           <div class="kpi clickable" data-signal="cross"><span class="kpi-label">✅ 跨平台验证</span><b id="kpiCross">-</b><small class="kpi-sub">同时上了其它平台榜单</small></div>
           <div class="kpi clickable" data-signal="money"><span class="kpi-label">💰 量收双优</span><b id="kpiMoney">-</b><small class="kpi-sub">人气榜 + 畅销榜都在</small></div>
         </section>
@@ -107,7 +107,7 @@
           <input id="search" type="search" placeholder="搜索游戏 / 厂商 / 玩法 / 吸量钩子" />
           <select id="signalFilter">
             <option value="">全部信号</option>
-            <option value="new">🆕 新进榜</option>
+            <option value="new">🆕 新品 / 新进榜</option>
             <option value="rising">🚀 飙升 ≥5名</option>
             <option value="cross">✅ 跨平台验证</option>
             <option value="money">💰 量收双优</option>
@@ -462,10 +462,11 @@
     </div>
   </div>
 
-  <script src="data/source.js?v=sig10"></script>
-  <script src="app.js?v=sig10"></script>
+  <script src="data/source.js?v=sig11"></script>
+  <script src="app.js?v=sig11"></script>
 </body>
 </html>
+
 
 
 

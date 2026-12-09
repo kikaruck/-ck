@@ -584,6 +584,20 @@ def enrich_signals(conn, board, target_date, items, compare_days=1):
         else:
             it["change"] = 0
         it["isNewEntry"] = bool(prev_date) and gid not in prev_map
+        # 新品：用平台自带的真实信息判断，首日就有数据
+        tags_now = it.get("tags") or []
+        if board in ("appstore", "appstore_grossing"):
+            it["isNewProduct"] = (it.get("launchDays") or 999) <= 60
+            it["newReason"] = f"上线 {it.get('launchDays')} 天" if it["isNewProduct"] else ""
+        elif board == "steam":
+            it["isNewProduct"] = "热门新品" in tags_now
+            it["newReason"] = "Steam 热门新品" if it["isNewProduct"] else ""
+        elif board in ("douyin", "wechat"):
+            nl = next((t for t in tags_now if str(t).startswith("新游榜")), "")
+            it["isNewProduct"] = bool(nl)
+            it["newReason"] = nl
+        else:
+            it["isNewProduct"], it["newReason"] = False, ""
         it["daysOnChart"] = day_count.get(gid, 1)
         it["bestRank"] = best_rank.get(gid, it["rank"])
 
