@@ -69,14 +69,24 @@
     }
 
     const oppHtml = opps.length
-      ? `<div class="m-opp-row">${opps
-          .map((o) => {
-            const ic = o.iconUrl
-              ? `<div class="m-ic-box" style="width:40px;height:40px"><img src="${esc(o.iconUrl)}" /></div>`
-              : `<div class="m-ic-box" style="width:40px;height:40px">${esc(o.name[0] || "游")}</div>`;
-            return `<button class="m-opp-card" data-gid="${esc(o.gameId)}">${ic}<div style="min-width:0;flex:1"><span class="m-opp-tag">${esc(o.tag)}</span><div class="m-opp-name">${esc(o.name)}</div><div class="m-opp-sub">${esc(o.reason)}</div></div></button>`;
-          })
-          .join("")}</div>`
+      ? `<div class="m-dcard">
+          <h3>今日重点机会 <span>点开看拆解</span></h3>
+          <div style="display:flex;flex-direction:column;gap:8px">${opps
+            .map((o) => {
+              const ic = o.iconUrl
+                ? `<div class="m-ic-box" style="width:42px;height:42px"><img src="${esc(o.iconUrl)}" /></div>`
+                : `<div class="m-ic-box" style="width:42px;height:42px">${esc(o.name[0] || "游")}</div>`;
+              return `<button class="m-opp-item" data-gid="${esc(o.gameId)}">
+                ${ic}
+                <div class="m-opp-body">
+                  <div class="m-opp-top"><span class="m-opp-name">${esc(o.name)}</span><span class="m-chip hi">${esc(o.tag)}</span></div>
+                  <div class="m-opp-sub">${esc(o.reason)}</div>
+                </div>
+                <span class="m-arrow">›</span>
+              </button>`;
+            })
+            .join("")}</div>
+        </div>`
       : "";
 
     // 1. 复刻可行性环形图

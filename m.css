@@ -105,15 +105,16 @@ button { border: none; background: none; cursor: pointer; }
 /* 手机端数据看板 */
 .m-dash { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .m-dash[hidden], #mTableView[hidden], #mTableControls[hidden] { display: none; }
-.m-opp-row { display: flex; gap: 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
-.m-opp-row::-webkit-scrollbar { display: none; }
-.m-opp-card {
-  min-width: 224px; flex-shrink: 0; background: var(--card); border: 1px solid var(--line);
-  border-radius: 12px; padding: 11px 12px; display: flex; align-items: center; gap: 10px; text-align: left;
+.m-opp-item {
+  width: 100%; background: var(--card2); border-radius: 11px; padding: 10px 11px;
+  display: flex; align-items: center; gap: 10px; text-align: left;
 }
-.m-opp-tag { font-size: 11px; color: var(--accent); font-weight: 700; display: block; }
-.m-opp-name { font-size: 14px; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.m-opp-sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-opp-item:active { opacity: .82; }
+.m-opp-body { flex: 1; min-width: 0; }
+.m-opp-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.m-opp-name { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-opp-sub { font-size: 12px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-arrow { color: var(--muted); font-size: 18px; flex-shrink: 0; padding-left: 2px; }
 
 .m-dcard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .m-dcard h3 { font-size: 15px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
