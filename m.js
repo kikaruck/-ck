@@ -11,8 +11,10 @@
 
   const state = {
     tab: "rank",
+    viewMode: "dashboard",
     board: "douyin",
     sig: "",
+    cat: "",
     kw: "",
     data: null,
     projects: [],
@@ -57,17 +59,132 @@
     return true;
   }
 
+  function renderMobileDash() {
+    const box = $("#mDashView");
+    const all = state.data?.list || [];
+    const opps = state.data?.opportunities || [];
+    if (!all.length) {
+      box.innerHTML = `<div class="m-empty">本平台暂无数据，点右上角「同步」或切其他平台</div>`;
+      return;
+    }
+
+    const oppHtml = opps.length
+      ? `<div class="m-opp-row">${opps
+          .map((o) => {
+            const ic = o.iconUrl
+              ? `<div class="m-ic-box" style="width:40px;height:40px"><img src="${esc(o.iconUrl)}" /></div>`
+              : `<div class="m-ic-box" style="width:40px;height:40px">${esc(o.name[0] || "游")}</div>`;
+            return `<button class="m-opp-card" data-gid="${esc(o.gameId)}">${ic}<div style="min-width:0;flex:1"><span class="m-opp-tag">${esc(o.tag)}</span><div class="m-opp-name">${esc(o.name)}</div><div class="m-opp-sub">${esc(o.reason)}</div></div></button>`;
+          })
+          .join("")}</div>`
+      : "";
+
+    // 1. 复刻可行性环形图
+    const gCnt = { S: 0, A: 0, B: 0, C: 0 };
+    all.forEach((g) => { const k = (g.cloneGrade || "B").toUpperCase(); gCnt[k] = (gCnt[k] || 0) + 1; });
+    const segs = [
+      { label: "S级 轻度", val: gCnt.S, color: "#3b82f6" },
+      { label: "A级 中度", val: gCnt.A, color: "#22c55e" },
+      { label: "B级 观望", val: gCnt.B, color: "#f59e0b" },
+      { label: "C级 重度", val: gCnt.C, color: "#64748b" },
+    ];
+    const r = 46, circ = 2 * Math.PI * r;
+    let acc = 0;
+    const arcs = segs.filter((s) => s.val > 0).map((s) => {
+      const len = (s.val / all.length) * circ;
+      const el = `<circle cx="62" cy="62" r="${r}" fill="none" stroke="${s.color}" stroke-width="15" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}" transform="rotate(-90 62 62)"/>`;
+      acc += len;
+      return el;
+    }).join("");
+    const doablePct = Math.round(((gCnt.S + gCnt.A) / all.length) * 100);
+    const legendHtml = segs.map((s) => `<div class="m-dl-row"><span class="m-dl-left"><i class="m-dl-dot" style="background:${s.color}"></i>${s.label}</span><b>${s.val}款</b></div>`).join("");
+
+    // 2. 赛道分布 Top 6
+    const catMap = {};
+    all.forEach((g) => { const k = g.category || "未归类"; catMap[k] = (catMap[k] || 0) + 1; });
+    const cats = Object.entries(catMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const maxCat = cats[0]?.[1] || 1;
+    const catHtml = cats.map(([name, cnt]) => {
+      const w = Math.max(8, Math.round((cnt / maxCat) * 100));
+      return `<div class="m-hbar" data-mcat="${esc(name)}" style="cursor:pointer"><span class="m-hbar-name">${esc(name)}</span><div class="m-hbar-track"><div class="m-hbar-fill" style="width:${w}%"></div></div><span class="m-hbar-val">${cnt} (${Math.round((cnt / all.length) * 100)}%)</span></div>`;
+    }).join("");
+
+    // 3. 变现结构
+    const monMap = {};
+    all.forEach((g) => {
+      const k = (g.monetSignal && g.monetSignal.label && g.monetSignal.label !== "—") ? g.monetSignal.label : (g.monetization || "其他");
+      monMap[k] = (monMap[k] || 0) + 1;
+    });
+    const mons = Object.entries(monMap).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const maxMon = mons[0]?.[1] || 1;
+    const monHtml = mons.map(([name, cnt], idx) => {
+      const w = Math.max(8, Math.round((cnt / maxMon) * 100));
+      const cls = idx === 0 ? "ok" : idx === 1 ? "" : idx === 2 ? "warn" : "muted";
+      return `<div class="m-hbar"><span class="m-hbar-name">${esc(name)}</span><div class="m-hbar-track"><div class="m-hbar-fill ${cls}" style="width:${w}%"></div></div><span class="m-hbar-val">${cnt}款</span></div>`;
+    }).join("");
+
+    // 4. 高潜力搬运/跨端 Top 5
+    const topCross = [...all].filter((g) => g.cloneGrade !== "C")
+      .sort((a, b) => ((b.arbitrage ? 2 : 0) + (b.cross || []).length) - ((a.arbitrage ? 2 : 0) + (a.cross || []).length) || a.rank - b.rank)
+      .slice(0, 5);
+    const crossHtml = topCross.map((g) => {
+      const ic = g.iconUrl
+        ? `<div class="m-ic-box" style="width:40px;height:40px"><img src="${esc(g.iconUrl)}" /></div>`
+        : `<div class="m-ic-box" style="width:40px;height:40px">${esc(g.name[0] || "游")}</div>`;
+      const badge = g.arbitrage ? `<span class="m-chip hi">${esc(g.arbitrage)}</span>` : `<span class="m-chip">跨${(g.cross || []).length}端</span>`;
+      return `<div class="m-item" style="padding:9px 10px" data-gid="${esc(g.id)}">${ic}<div class="m-item-body"><div class="m-item-top"><span class="m-item-name">#${g.rank} ${esc(g.name)}</span>${badge}</div><div class="m-desc">${esc(g.category)} · ${esc(g.cloneGrade)}级 (${esc(g.cloneCycle)})</div></div></div>`;
+    }).join("");
+
+    box.innerHTML = `
+      ${oppHtml}
+      <div class="m-dcard">
+        <h3>Unity 复刻可行性 <span>共 ${all.length} 款</span></h3>
+        <div class="m-donut-wrap">
+          <svg class="m-donut-svg" viewBox="0 0 124 124">
+            <circle cx="62" cy="62" r="${r}" fill="none" stroke="var(--card2)" stroke-width="15"/>
+            ${arcs}
+            <text x="62" y="59" text-anchor="middle" font-size="19" font-weight="700" fill="var(--text)">${doablePct}%</text>
+            <text x="62" y="76" text-anchor="middle" font-size="10" fill="var(--muted)">S/A可复刻</text>
+          </svg>
+          <div class="m-dlegend">${legendHtml}</div>
+        </div>
+      </div>
+      <div class="m-dcard">
+        <h3>玩法赛道分布 <span>点赛道看列表</span></h3>
+        ${catHtml}
+      </div>
+      <div class="m-dcard">
+        <h3>变现结构分布</h3>
+        ${monHtml}
+      </div>
+      <div class="m-dcard">
+        <h3>高潜力搬运 / 跨端 Top 5</h3>
+        <div style="display:flex;flex-direction:column;gap:8px">${crossHtml}</div>
+      </div>`;
+  }
+
   function renderRank() {
+    $("#mSnapTag").textContent = state.data?.snapshotDate ? state.data.snapshotDate.slice(5) : "";
+    const isDash = state.viewMode === "dashboard";
+    $("#mDashView").hidden = !isDash;
+    $("#mTableView").hidden = isDash;
+    $("#mTableControls").hidden = isDash;
+    if (isDash) {
+      renderMobileDash();
+      return;
+    }
+
     const all = state.data?.list || [];
     const kw = state.kw.trim().toLowerCase();
     const list = all.filter((g) => {
+      if (state.cat && g.category !== state.cat) return false;
       if (!matchSig(g)) return false;
       if (!kw) return true;
       return [g.name, g.category, g.aiTheme, g.aiComment, g.developer].join(" ").toLowerCase().includes(kw);
     });
 
-    $("#mSnapTag").textContent = state.data?.snapshotDate ? state.data.snapshotDate.slice(5) : "";
-    $("#mRankStats").innerHTML = `<span>共 ${list.length} / ${all.length} 款</span><span>${state.data?.historyDays ? `已积累 ${state.data.historyDays} 天` : ""}</span>`;
+    $("#mRankStats").innerHTML = `<span>${state.cat ? `赛道：${esc(state.cat)} · ` : ""}共 ${list.length} / ${all.length} 款</span><span>${state.cat ? `<a href="javascript:void(0)" id="mClearCat" style="color:var(--accent)">清除赛道</a>` : (state.data?.historyDays ? `已积累 ${state.data.historyDays} 天` : "")}</span>`;
+    if ($("#mClearCat")) $("#mClearCat").onclick = () => { state.cat = ""; renderRank(); };
 
     const box = $("#mRankList");
     const emp = $("#mRankEmpty");
@@ -165,11 +282,32 @@
     };
   }
 
+  $("#mViewSeg").onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    document.querySelectorAll("#mViewSeg button").forEach((x) => x.classList.toggle("active", x === b));
+    state.viewMode = b.dataset.mode;
+    renderRank();
+  };
+  $("#mDashView").onclick = (e) => {
+    const catRow = e.target.closest("[data-mcat]");
+    if (catRow) {
+      state.cat = catRow.dataset.mcat;
+      state.viewMode = "table";
+      document.querySelectorAll("#mViewSeg button").forEach((x) => x.classList.toggle("active", x.dataset.mode === "table"));
+      renderRank();
+      window.scrollTo(0, 0);
+      return;
+    }
+    const gEl = e.target.closest("[data-gid]");
+    if (gEl) openGameSheet(gEl.dataset.gid);
+  };
   $("#mPlatforms").onclick = (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     document.querySelectorAll("#mPlatforms button").forEach((x) => x.classList.toggle("active", x === b));
     state.board = b.dataset.type;
+    state.cat = "";
     loadRank();
   };
   $("#mSignals").onclick = (e) => {

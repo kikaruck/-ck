@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>艾星游科</title>
-  <link rel="stylesheet" href="m.css?v=1" />
+  <link rel="stylesheet" href="m.css?v=3" />
 </head>
 <body>
   <!-- 顶部极简栏 -->
@@ -20,8 +20,11 @@
   <!-- ==================== Tab 1: 选品 ==================== -->
   <main id="tab-rank" class="m-view active">
     <div class="m-sticky">
-      <div class="m-search-wrap">
-        <input id="mSearch" type="search" placeholder="搜索游戏、玩法、题材..." />
+      <div class="m-mode-row">
+        <div class="m-seg" id="mViewSeg">
+          <button data-mode="dashboard" class="active">数据看板</button>
+          <button data-mode="table">榜单列表</button>
+        </div>
       </div>
       <div class="m-scroll-row m-platforms" id="mPlatforms">
         <button data-type="douyin" class="active">抖音</button>
@@ -31,19 +34,30 @@
         <button data-type="googleplay">Google Play</button>
         <button data-type="tiktok">TikTok</button>
       </div>
-      <div class="m-scroll-row m-pills" id="mSignals">
-        <button data-sig="" class="active">全部</button>
-        <button data-sig="light">轻度可复刻</button>
-        <button data-sig="arbitrage">搬运空窗</button>
-        <button data-sig="money">量收双优</button>
-        <button data-sig="new">新品/新进</button>
-        <button data-sig="cross">跨平台验证</button>
+      <div id="mTableControls" hidden>
+        <div class="m-search-wrap" style="margin-bottom:8px">
+          <input id="mSearch" type="search" placeholder="搜索游戏、玩法、题材..." />
+        </div>
+        <div class="m-scroll-row m-pills" id="mSignals">
+          <button data-sig="" class="active">全部</button>
+          <button data-sig="light">轻度可复刻</button>
+          <button data-sig="arbitrage">搬运空窗</button>
+          <button data-sig="money">量收双优</button>
+          <button data-sig="new">新品/新进</button>
+          <button data-sig="cross">跨平台验证</button>
+        </div>
       </div>
     </div>
 
-    <div id="mRankStats" class="m-stats-line"></div>
-    <div id="mRankList" class="m-list"></div>
-    <div id="mRankEmpty" class="m-empty" hidden></div>
+    <!-- 手机端数据看板视图（默认首屏） -->
+    <div id="mDashView" class="m-dash"></div>
+
+    <!-- 手机端榜单列表视图 -->
+    <div id="mTableView" hidden>
+      <div id="mRankStats" class="m-stats-line"></div>
+      <div id="mRankList" class="m-list"></div>
+      <div id="mRankEmpty" class="m-empty" hidden></div>
+    </div>
   </main>
 
   <!-- ==================== Tab 2: 项目 ==================== -->
@@ -113,7 +127,8 @@
     <button data-tab="set"><span class="m-ic">⚙</span><span>设置</span></button>
   </nav>
 
-  <script src="m.js?v=2"></script>
+  <script src="m.js?v=3"></script>
 </body>
 </html>
+
 

@@ -97,6 +97,43 @@ button { border: none; background: none; cursor: pointer; }
 
 .m-stats-line { padding: 10px 14px 4px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
 
+/* 手机端看板切换 */
+.m-seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--card2); border-radius: 10px; padding: 3px; }
+.m-seg button { padding: 7px 0; border-radius: 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.m-seg button.active { background: var(--card); color: var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+
+/* 手机端数据看板 */
+.m-dash { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.m-dash[hidden], #mTableView[hidden], #mTableControls[hidden] { display: none; }
+.m-opp-row { display: flex; gap: 10px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+.m-opp-row::-webkit-scrollbar { display: none; }
+.m-opp-card {
+  min-width: 224px; flex-shrink: 0; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 11px 12px; display: flex; align-items: center; gap: 10px; text-align: left;
+}
+.m-opp-tag { font-size: 11px; color: var(--accent); font-weight: 700; display: block; }
+.m-opp-name { font-size: 14px; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-opp-sub { font-size: 12px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.m-dcard { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.m-dcard h3 { font-size: 15px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+.m-dcard h3 span { font-size: 12px; color: var(--muted); font-weight: 400; }
+.m-donut-wrap { display: flex; align-items: center; gap: 16px; }
+.m-donut-svg { width: 124px; height: 124px; flex-shrink: 0; }
+.m-dlegend { flex: 1; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.m-dl-row { display: flex; justify-content: space-between; align-items: center; }
+.m-dl-left { display: flex; align-items: center; gap: 6px; }
+.m-dl-dot { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+
+.m-hbar { display: grid; grid-template-columns: 78px 1fr 56px; align-items: center; gap: 8px; font-size: 13px; }
+.m-hbar-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-hbar-track { height: 9px; background: var(--card2); border-radius: 99px; overflow: hidden; }
+.m-hbar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+.m-hbar-fill.ok { background: var(--ok); }
+.m-hbar-fill.warn { background: var(--warn); }
+.m-hbar-fill.muted { background: var(--muted); }
+.m-hbar-val { text-align: right; font-size: 12px; color: var(--muted); font-weight: 600; }
+
 /* 列表卡片 */
 .m-list { padding: 6px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
 .m-item {
