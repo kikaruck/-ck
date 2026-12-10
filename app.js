@@ -21,8 +21,8 @@
 
   const state = {
     page: 1,
-    viewMode: "table",
-    type: "appstore",
+    viewMode: "dashboard",
+    type: "douyin",
     period: "day",
     snapshotDate: "",
     data: null,
