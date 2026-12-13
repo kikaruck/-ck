@@ -540,6 +540,44 @@
       .catch(() => {});
   }
 
+  // 拆分用户手工笔记与自动采集情报块
+  function splitAutoBlock(text, marker) {
+    const s = String(text || "");
+    const idx = s.indexOf(marker);
+    if (idx < 0) return { manual: s.trim(), auto: "" };
+    return { manual: s.slice(0, idx).trim(), auto: s.slice(idx).trim() };
+  }
+
+  function parseAutoIntel(notesAuto, adsAuto) {
+    if (!notesAuto && !adsAuto) return null;
+    const lines = (notesAuto || "").split(/\r?\n/);
+    let title = "公开商店情报", rating = "", descLines = [], good = [], pain = [], mode = "";
+    for (const raw of lines) {
+      const l = raw.trim();
+      if (!l) continue;
+      if (l.startsWith("【自动采集情报")) { title = l.replace(/^【|】$/g, ""); continue; }
+      if (l.startsWith("评分：")) { rating = l.replace("评分：", ""); continue; }
+      if (l.startsWith("官方玩法简介：")) { mode = "desc"; descLines.push(l.replace("官方玩法简介：", "")); continue; }
+      if (l.startsWith("玩家好评亮点")) { mode = "good"; continue; }
+      if (l.startsWith("玩家差评")) { mode = "pain"; continue; }
+      if (mode === "good" && l.startsWith("-")) good.push(l.replace(/^-\s*/, ""));
+      else if (mode === "pain" && l.startsWith("-")) pain.push(l.replace(/^-\s*/, ""));
+      else if (mode === "desc") descLines.push(l);
+    }
+    const adClues = (adsAuto || "")
+      .split(/\r?\n/)
+      .map((x) => x.trim())
+      .filter((x) => x.startsWith("-"))
+      .map((x) => x.replace(/^-\s*/, ""));
+    const seen = new Set();
+    const allPains = [...adClues, ...pain].filter((x) => {
+      if (seen.has(x)) return false;
+      seen.add(x);
+      return true;
+    }).slice(0, 6);
+    return { title, rating, desc: descLines.join("\n"), good: good.slice(0, 3), pains: allPains };
+  }
+
   // ==================== 第 2 页：体验与采集 ====================
   function renderPage2() {
     const p = activeProject();
@@ -550,30 +588,63 @@
     $("#p2Title").textContent = p.name;
     $("#p2Douyin").href = douyinUrl(p.name);
     $("#p2Cc").href = ccUrl(p.name);
+
+    const nSplit = splitAutoBlock(p.gameplayNotes, "【自动采集情报");
+    const aSplit = splitAutoBlock(p.adPoints, "【评论区提取的变现/卡点线索】");
+    state._p2AutoNotes = nSplit.auto;
+    state._p2AutoAds = aSplit.auto;
+
     $("#p2Reskin").value = p.reskinTheme || "";
-    $("#p2Gameplay").value = p.gameplayNotes || "";
-    $("#p2AdPoints").value = p.adPoints || "";
+    $("#p2Gameplay").value = nSplit.manual;
+    $("#p2AdPoints").value = aSplit.manual;
     $("#p2SaveHint").textContent = "";
 
-    $("#p2Gallery").innerHTML = (p.files || []).length
-      ? p.files
+    // 1. 全宽实机画面画廊
+    const files = p.files || [];
+    $("#p2ShotCount").textContent = files.length ? `（${files.length} 张 · 点击放大）` : "";
+    $("#p2Gallery").innerHTML = files.length
+      ? files
           .map(
-            (f) => `<div class="g-item">
-              <a href="/${esc(f.rel_path)}" target="_blank"><img src="/${esc(f.rel_path)}" alt="${esc(f.filename)}" /></a>
-              <button data-del-file="${esc(f.file_id)}" title="删除">×</button>
+            (f) => `<div class="p2-shot" data-zoom="/${esc(f.rel_path)}">
+              <img src="/${esc(f.rel_path)}" alt="${esc(f.filename)}" />
+              <button class="p2-shot-del" data-del-file="${esc(f.file_id)}" title="删除">×</button>
             </div>`
           )
           .join("")
-      : `<div class="muted-sm" style="grid-column:1/-1;padding:12px 0">暂无截图，点击顶部「一键抓实机素材」可自动拉取公开商店实机截图。</div>`;
+      : `<div class="muted-sm" style="padding:18px 4px">暂无实机截图，点击顶部「一键抓实机素材」可自动拉取公开商店实机图。</div>`;
 
-    $("#p2LinkList").innerHTML = (p.captureLinks || [])
-      .map(
-        (l, idx) => `<li>
-          <span>${esc(l.title)} ${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">↗ 打开</a>` : ""}</span>
-          <button class="side-btn danger" style="flex:none;padding:3px 8px" data-del-link="${idx}">删除</button>
-        </li>`
-      )
-      .join("");
+    // 2. 结构化情报看板（无文本框、无滚动条）
+    const intel = parseAutoIntel(nSplit.auto, aSplit.auto);
+    const intelCard = $("#p2IntelCard");
+    if (intel) {
+      intelCard.hidden = false;
+      $("#p2IntelTitle").textContent = intel.title;
+      const rEl = $("#p2IntelRating");
+      if (intel.rating) { rEl.textContent = intel.rating; rEl.hidden = false; }
+      else { rEl.hidden = true; }
+      $("#p2IntelBody").innerHTML = `
+        <div class="p2-intel-col">
+          ${intel.desc ? `<div><div class="p2-intel-label">官方玩法简介</div><div class="p2-desc-text">${esc(intel.desc)}</div></div>` : ""}
+          ${intel.good.length ? `<div><div class="p2-intel-label">玩家好评亮点</div><div class="p2-quote-list">${intel.good.map((x) => `<div class="p2-quote good">${esc(x)}</div>`).join("")}</div></div>` : ""}
+        </div>
+        <div class="p2-intel-col">
+          ${intel.pains.length ? `<div><div class="p2-intel-label">玩家差评与变现卡点（复刻避坑重点）</div><div class="p2-quote-list">${intel.pains.map((x) => `<div class="p2-quote pain">${esc(x)}</div>`).join("")}</div></div>` : `<div class="muted-sm">暂未提取到明显差评痛点</div>`}
+        </div>`;
+    } else {
+      intelCard.hidden = true;
+    }
+
+    // 3. 紧凑胶囊参考链接
+    $("#p2LinkList").innerHTML = (p.captureLinks || []).length
+      ? (p.captureLinks || [])
+          .map(
+            (l, idx) => `<span class="p2-link-pill">
+              ${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)} ↗</a>` : `<span>${esc(l.title)}</span>`}
+              <button data-del-link="${idx}" title="删除">×</button>
+            </span>`
+          )
+          .join("")
+      : `<span class="muted-sm">暂无参考链接</span>`;
   }
 
   // ==================== 第 3 页：AI 拆解与 Unity 复刻 ====================
@@ -1129,12 +1200,16 @@
 
   $("#p2SaveBtn").addEventListener("click", async () => {
     const p = activeProject(); if (!p) return;
+    const manualNotes = $("#p2Gameplay").value.trim();
+    const manualAds = $("#p2AdPoints").value.trim();
+    const fullNotes = [manualNotes, state._p2AutoNotes].filter(Boolean).join("\n\n");
+    const fullAds = [manualAds, state._p2AutoAds].filter(Boolean).join("\n\n");
     await DataSource.updateProject(p.projectId, {
       stageIdx: Math.max(p.stageIdx, 2), reskinTheme: $("#p2Reskin").value,
-      gameplayNotes: $("#p2Gameplay").value, adPoints: $("#p2AdPoints").value,
+      gameplayNotes: fullNotes, adPoints: fullAds,
     });
     await refreshProjects(p.projectId);
-    $("#p2SaveHint").textContent = "✓ 已保存到本地数据库";
+    $("#p2SaveHint").textContent = "已保存";
   });
 
   $("#p2Upload").addEventListener("change", async (e) => {
@@ -1148,10 +1223,22 @@
   });
 
   $("#p2Gallery").addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-del-file]"); const p = activeProject();
-    if (!btn || !p) return;
-    await DataSource.deleteProjectFile(p.projectId, btn.dataset.delFile);
-    await refreshProjects(p.projectId);
+    const btn = e.target.closest("[data-del-file]");
+    const p = activeProject();
+    if (btn && p) {
+      e.stopPropagation();
+      await DataSource.deleteProjectFile(p.projectId, btn.dataset.delFile);
+      await refreshProjects(p.projectId);
+      return;
+    }
+    const shot = e.target.closest("[data-zoom]");
+    if (shot) {
+      const lb = document.createElement("div");
+      lb.className = "p2-lightbox";
+      lb.innerHTML = `<img src="${shot.dataset.zoom}" />`;
+      lb.onclick = () => lb.remove();
+      document.body.appendChild(lb);
+    }
   });
 
   $("#p2LinkForm").addEventListener("submit", async (e) => {

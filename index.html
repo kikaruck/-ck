@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=dash23" />
+  <link rel="stylesheet" href="styles.css?v=p2ui1" />
 </head>
 <body>
   <div class="shell">
@@ -174,43 +174,56 @@
           </header>
           <div id="p2AutoStatus" class="ai-status" hidden style="margin-bottom:14px"></div>
 
-          <div class="two-col">
+          <!-- 1. 全宽实机画面画廊（原比例不裁切，点击放大） -->
+          <div class="card p2-section">
+            <div class="p2-card-head">
+              <h3>实机画面 <span id="p2ShotCount" class="muted-sm"></span></h3>
+              <label class="tool-btn" style="cursor:pointer">+ 补充截图<input id="p2Upload" type="file" accept="image/*" multiple hidden /></label>
+            </div>
+            <div id="p2Gallery" class="p2-shot-strip"></div>
+          </div>
+
+          <!-- 2. 自动采集情报看板（结构化排版，拒绝塞进小文本框） -->
+          <div id="p2IntelCard" class="card p2-section" hidden>
+            <div class="p2-card-head">
+              <h3 id="p2IntelTitle">公开商店情报</h3>
+              <span id="p2IntelRating" class="p2-rating-pill" hidden></span>
+            </div>
+            <div id="p2IntelBody" class="p2-intel-grid"></div>
+          </div>
+
+          <!-- 3. 制作人决策与参考入口 -->
+          <div class="p2-bottom-grid">
             <div class="card">
-              <h3>核心玩法与体验情报</h3>
+              <div class="p2-card-head">
+                <h3>我的复刻决策</h3>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <span id="p2SaveHint" class="save-hint"></span>
+                  <button id="p2SaveBtn" class="tool-btn accent-btn">保存</button>
+                </div>
+              </div>
               <label class="field">
                 <span>目标换皮题材方向（避开同质化审核）</span>
                 <input id="p2Reskin" placeholder="例如：原版打僵尸 → 换皮为国风捉妖 / 太空机甲守城" />
               </label>
               <label class="field">
-                <span>核心玩法循环 / 自动采集的官方简介与玩家痛点</span>
-                <textarea id="p2Gameplay" rows="7" placeholder="点击顶部「一键抓实机素材」可自动填充官方简介与玩家评价，也可手动补充手感与卡点"></textarea>
+                <span>我的试玩手感 / 改动想法（选填）</span>
+                <textarea id="p2Gameplay" rows="3" placeholder="只记你自己的判断即可，自动采集的情报已独立展示在上方"></textarea>
               </label>
               <label class="field">
-                <span>广告 / 变现触发点与卡点线索</span>
-                <textarea id="p2AdPoints" rows="4" placeholder="例如：第2关必卡槽位弹激励视频、死亡复活看广告、双倍结算"></textarea>
+                <span>我计划设计的广告 / 变现点位（选填）</span>
+                <textarea id="p2AdPoints" rows="2" placeholder="例如：复活、双倍结算、解锁槽位、跳关"></textarea>
               </label>
-              <div class="form-actions">
-                <span id="p2SaveHint" class="save-hint"></span>
-                <button id="p2SaveBtn" class="tool-btn accent-btn">保存采集记录</button>
-              </div>
             </div>
 
             <div class="card">
-              <h3>实机截图素材库（供 AI 自动看图拆解）</h3>
-              <p class="muted-sm">支持顶部「一键抓实机素材」自动拉取公开商店实机图，或手动补充试玩截图。</p>
-              <label class="upload-zone">
-                <span>+ 手动补充截图（支持 PNG/JPG/WebP）</span>
-                <input id="p2Upload" type="file" accept="image/*" multiple hidden />
-              </label>
-              <div id="p2Gallery" class="gallery"></div>
-
-              <h3 style="margin-top:18px">实机试玩与买量参考链接</h3>
-              <form id="p2LinkForm" class="inline-form">
-                <input id="p2LinkTitle" placeholder="素材卖点/标题" required />
-                <input id="p2LinkUrl" placeholder="抖音 / 巨量链接" />
+              <h3>实机试玩与参考入口</h3>
+              <div id="p2LinkList" class="p2-link-pills"></div>
+              <form id="p2LinkForm" class="p2-add-link">
+                <input id="p2LinkTitle" placeholder="新增参考名称" required />
+                <input id="p2LinkUrl" placeholder="链接地址" />
                 <button type="submit" class="tool-btn">添加</button>
               </form>
-              <ul id="p2LinkList" class="link-list"></ul>
             </div>
           </div>
         </div>
@@ -458,7 +471,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=dash25"></script>
+  <script src="app.js?v=p2ui1"></script>
 </body>
 </html>
 
