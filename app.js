@@ -879,11 +879,25 @@
   $("#signalFilter").addEventListener("change", (e) => { state.signal = e.target.value; renderPage1(); });
   document.querySelectorAll(".kpi[data-signal]").forEach((k) =>
     k.addEventListener("click", () => {
-      state.signal = state.signal === k.dataset.signal ? "" : k.dataset.signal;
+      if (state.viewMode === "dashboard") {
+        state.signal = k.dataset.signal;
+        state.viewMode = "table";
+        $("#viewModeSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x.dataset.mode === "table"));
+      } else {
+        state.signal = state.signal === k.dataset.signal ? "" : k.dataset.signal;
+      }
       $("#signalFilter").value = state.signal;
       renderPage1();
     })
   );
+  $("#kpiTotalCard")?.addEventListener("click", () => {
+    state.signal = "";
+    state.category = "";
+    $("#signalFilter").value = "";
+    state.viewMode = "table";
+    $("#viewModeSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x.dataset.mode === "table"));
+    renderPage1();
+  });
   $("#sectorBoard").addEventListener("click", (e) => {
     const b = e.target.closest("[data-sector]");
     if (!b) return;
