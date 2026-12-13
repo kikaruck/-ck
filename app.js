@@ -613,6 +613,42 @@
           .join("")
       : `<div class="muted-sm" style="padding:18px 4px">暂无实机截图，点击顶部「一键抓实机素材」可自动拉取公开商店实机图。</div>`;
 
+    // 1.5 实机试玩视频（从 captureLinks 提取带 bvid 的可播视频）
+    const allLinks = p.captureLinks || [];
+    const videos = [];
+    const normalLinks = [];
+    allLinks.forEach((l, idx) => {
+      const mBv = String(l.bvid || l.url || "").match(/BV[0-9A-Za-z]{10}/);
+      if (l.kind === "video" || mBv) {
+        videos.push({ ...l, bvid: l.bvid || mBv[0], _idx: idx });
+      } else {
+        normalLinks.push({ ...l, _idx: idx });
+      }
+    });
+    const vCard = $("#p2VideoCard");
+    if (videos.length) {
+      vCard.hidden = false;
+      $("#p2VideoCount").textContent = `（共 ${videos.length} 个 · 页内直接播放）`;
+      if (!state._p2ActiveBv || !videos.some((v) => v.bvid === state._p2ActiveBv)) {
+        state._p2ActiveBv = videos[0].bvid;
+      }
+      const curV = videos.find((v) => v.bvid === state._p2ActiveBv) || videos[0];
+      const extBtn = $("#p2VideoOpenExt");
+      extBtn.href = curV.url || `https://www.bilibili.com/video/${curV.bvid}`;
+      extBtn.hidden = false;
+      $("#p2VideoPlayer").innerHTML = `<iframe src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(curV.bvid)}&high_quality=1&danmaku=0&autoplay=0" allowfullscreen="true" referrerpolicy="no-referrer"></iframe>`;
+      $("#p2VideoList").innerHTML = videos
+        .map(
+          (v) => `<button type="button" class="p2-vitem ${v.bvid === curV.bvid ? "active" : ""}" data-play-bv="${esc(v.bvid)}">
+            <span class="p2-vitem-title">${esc(v.title || v.bvid)}</span>
+            <span class="p2-vitem-meta"><span>B站 · ${esc(v.bvid)}</span><span>${v.duration ? `时长 ${esc(v.duration)}` : "点击播放"}</span></span>
+          </button>`
+        )
+        .join("");
+    } else {
+      vCard.hidden = true;
+    }
+
     // 2. 结构化情报看板（无文本框、无滚动条）
     const intel = parseAutoIntel(nSplit.auto, aSplit.auto);
     const intelCard = $("#p2IntelCard");
@@ -634,13 +670,13 @@
       intelCard.hidden = true;
     }
 
-    // 3. 紧凑胶囊参考链接
-    $("#p2LinkList").innerHTML = (p.captureLinks || []).length
-      ? (p.captureLinks || [])
+    // 3. 紧凑胶囊参考链接（仅展示非视频的普通链接）
+    $("#p2LinkList").innerHTML = normalLinks.length
+      ? normalLinks
           .map(
-            (l, idx) => `<span class="p2-link-pill">
+            (l) => `<span class="p2-link-pill">
               ${l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)} ↗</a>` : `<span>${esc(l.title)}</span>`}
-              <button data-del-link="${idx}" title="删除">×</button>
+              <button data-del-link="${l._idx}" title="删除">×</button>
             </span>`
           )
           .join("")
@@ -1239,6 +1275,13 @@
       lb.onclick = () => lb.remove();
       document.body.appendChild(lb);
     }
+  });
+
+  $("#p2VideoList").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-play-bv]");
+    if (!btn) return;
+    state._p2ActiveBv = btn.dataset.playBv;
+    renderPage2();
   });
 
   $("#p2LinkForm").addEventListener("submit", async (e) => {

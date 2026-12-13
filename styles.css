@@ -384,8 +384,23 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
   display: grid; place-items: center; padding: 24px; cursor: zoom-out;
 }
 .p2-lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 12px; box-shadow: 0 12px 48px rgba(0,0,0,.5); }
+.p2-video-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; align-items: start; }
+.p2-video-player {
+  width: 100%; aspect-ratio: 16 / 9; background: #14161a; border-radius: 10px;
+  overflow: hidden; border: 1px solid var(--line);
+}
+.p2-video-player iframe { width: 100%; height: 100%; border: 0; display: block; }
+.p2-video-list { display: flex; flex-direction: column; gap: 8px; }
+.p2-vitem {
+  text-align: left; background: var(--card2); border: 1px solid var(--line); border-radius: 9px;
+  padding: 11px 13px; color: var(--text); display: flex; flex-direction: column; gap: 4px;
+}
+.p2-vitem:hover { border-color: var(--accent); }
+.p2-vitem.active { border-color: var(--accent); background: var(--accent-soft); }
+.p2-vitem-title { font-size: 14px; font-weight: 600; line-height: 1.45; }
+.p2-vitem-meta { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
 @media (max-width: 1000px) {
-  .p2-intel-grid, .p2-bottom-grid { grid-template-columns: 1fr; }
+  .p2-intel-grid, .p2-bottom-grid, .p2-video-grid { grid-template-columns: 1fr; }
 }
 
 /* 第3页 AI 拆解 */

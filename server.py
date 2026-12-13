@@ -1072,6 +1072,70 @@ def _match_game_title(target, candidate):
     return "none", ratio
 
 
+def fetch_bilibili_videos(game_name, category="", limit=4):
+    """从 B站公开视频搜索页抓取可嵌入播放的实机/试玩/攻略视频（仅返回 BV 号与公开标题/时长）。"""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Referer": "https://www.bilibili.com/",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
+    queries = [f"{game_name} 游戏 试玩", f"{game_name} 小游戏", game_name]
+    if category and category not in ("未归类", "综合游戏", "轻度休闲"):
+        queries.insert(1, f"{game_name} {category.split('/')[0]}")
+    res, seen = [], set()
+    game_hints = ("游戏", "小游戏", "试玩", "实机", "玩法", "攻略", "关卡", "PV", "pv", "版本", "联动", "合成", "通关", "开荒", "兑换码", "氪", "赛季", "boss", "BOSS", "机甲", "僵尸", "先锋官")
+    for idx_q, kw in enumerate(queries):
+        try:
+            url = f"https://search.bilibili.com/video?keyword={urllib.parse.quote(kw)}"
+            html = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=10).read().decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        for m in re.finditer(r'bvid:"(BV[0-9A-Za-z]{10})"', html):
+            bv = m.group(1)
+            if bv in seen:
+                continue
+            chunk = html[m.start():m.end() + 750]
+            tm = re.search(r'title:"((?:\\.|[^"\\]){1,240})"', chunk)
+            if not tm:
+                continue
+            try:
+                title = json.loads(f'"{tm.group(1)}"')
+            except Exception:
+                title = tm.group(1)
+            title = re.sub(r"<[^>]+>", "", title).strip()
+            if not title:
+                continue
+            has_name = (game_name in title) or (len(game_name) >= 3 and game_name[:3] in title)
+            has_game_word = any(k in title for k in game_hints)
+            # 过滤无关视频：要么标题含游戏名+游戏关键词，要么精准搜游戏名时含游戏关键词
+            if not has_name and not (idx_q == len(queries) - 1 and has_game_word):
+                continue
+            if has_name and any(bad in title for bad in ("探店", "牛排", "约会", "打卡", "西餐厅", "美食推荐")) and not has_game_word:
+                continue
+            dm = re.search(r'duration:"([^"]{2,12})"', chunk)
+            pm = re.search(r'pic:"((?:\\.|[^"\\]){8,240})"', chunk)
+            pic = ""
+            if pm:
+                try:
+                    pic = json.loads(f'"{pm.group(1)}"')
+                except Exception:
+                    pic = pm.group(1)
+                if pic.startswith("//"):
+                    pic = "https:" + pic
+            seen.add(bv)
+            res.append({
+                "kind": "video",
+                "bvid": bv,
+                "title": title[:60],
+                "duration": dm.group(1) if dm else "",
+                "pic": pic,
+                "url": f"https://www.bilibili.com/video/{bv}",
+            })
+            if len(res) >= limit:
+                return res
+    return res
+
+
 def auto_capture_project_assets(conn, pid):
     """方案 A：自动从 App Store / Steam 公开接口抓取实机截图、官方简介与玩家真实评论，写入项目素材库。"""
     prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
@@ -1230,6 +1294,14 @@ def auto_capture_project_assets(conn, pid):
     if matched and matched.get("storeUrl"):
         add_link(f"{source} 商店页：{matched['trackName']}", matched["storeUrl"])
 
+    # 5.5 自动抓取可直接在页面内播放的 B站实机/攻略视频
+    bili_videos = fetch_bilibili_videos(game_name, str(prow["category"] or ""), limit=4)
+    added_videos = 0
+    for v in bili_videos:
+        if not any(x.get("bvid") == v["bvid"] for x in links):
+            links.append(v)
+            added_videos += 1
+
     if matched:
         block_lines = [f"【自动采集情报 · {source}（{'精准匹配' if match_type == 'exact' else '近似参考'}：{matched['trackName']}）】"]
         if matched.get("rating"):
@@ -1272,12 +1344,17 @@ def auto_capture_project_assets(conn, pid):
         "rating": matched["rating"] if matched else 0,
         "ratingCount": matched["ratingCount"] if matched else 0,
         "screenshotsSaved": saved_shots,
+        "videosFound": len(bili_videos),
         "reviewsCount": len(reviews_good) + len(reviews_pain),
         "adCluesCount": len(ad_clues),
         "message": (
-            f"已从 {source} 自动抓取《{matched['trackName']}》实机截图 {saved_shots} 张 + 玩家评论 {len(reviews_good) + len(reviews_pain)} 条"
+            f"已从 {source} 自动抓取《{matched['trackName']}》实机截图 {saved_shots} 张 + 可播视频 {len(bili_videos)} 个 + 玩家评论 {len(reviews_good) + len(reviews_pain)} 条"
             if matched
-            else "全网公开商店暂未搜到同名 App（纯抖音/微信新游），已为你添加 B站/TapTap 实机搜索直达入口，也可手动上传 2~3 张截图。"
+            else (
+                f"已自动抓取可播实机视频 {len(bili_videos)} 个（公开商店暂未搜到同名 App，可手动补 2~3 张截图）"
+                if bili_videos
+                else "全网公开商店暂未搜到同名 App（纯抖音/微信新游），已为你添加 B站/TapTap 实机搜索直达入口，也可手动上传 2~3 张截图。"
+            )
         ),
         "project": serialize_project(conn, conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()),
     }

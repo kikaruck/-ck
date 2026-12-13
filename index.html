@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=p2ui1" />
+  <link rel="stylesheet" href="styles.css?v=p2vid1" />
 </head>
 <body>
   <div class="shell">
@@ -181,6 +181,18 @@
               <label class="tool-btn" style="cursor:pointer">+ 补充截图<input id="p2Upload" type="file" accept="image/*" multiple hidden /></label>
             </div>
             <div id="p2Gallery" class="p2-shot-strip"></div>
+          </div>
+
+          <!-- 1.5 实机试玩视频（页内直接播放，无需跳转） -->
+          <div id="p2VideoCard" class="card p2-section" hidden>
+            <div class="p2-card-head">
+              <h3>实机试玩视频 <span id="p2VideoCount" class="muted-sm"></span></h3>
+              <a id="p2VideoOpenExt" class="tool-btn" target="_blank" rel="noopener" hidden>B站原页 ↗</a>
+            </div>
+            <div class="p2-video-grid">
+              <div id="p2VideoPlayer" class="p2-video-player"></div>
+              <div id="p2VideoList" class="p2-video-list"></div>
+            </div>
           </div>
 
           <!-- 2. 自动采集情报看板（结构化排版，拒绝塞进小文本框） -->
@@ -471,7 +483,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=p2ui1"></script>
+  <script src="app.js?v=p2vid1"></script>
 </body>
 </html>
 
