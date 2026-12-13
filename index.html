@@ -166,26 +166,28 @@
           <header class="page-head">
             <h2>体验与采集 · <span id="p2Title">-</span></h2>
             <div class="head-actions">
+              <button id="p2AutoCapture" class="tool-btn accent-btn">一键抓实机素材</button>
               <a id="p2Douyin" class="tool-btn" target="_blank" rel="noopener">抖音视频</a>
               <a id="p2Cc" class="tool-btn" target="_blank" rel="noopener">巨量创意</a>
               <button class="primary-btn" data-goto="3">下一步：AI 拆解</button>
             </div>
           </header>
+          <div id="p2AutoStatus" class="ai-status" hidden style="margin-bottom:14px"></div>
 
           <div class="two-col">
             <div class="card">
-              <h3>📝 核心玩法与体验记录</h3>
+              <h3>核心玩法与体验情报</h3>
               <label class="field">
                 <span>目标换皮题材方向（避开同质化审核）</span>
                 <input id="p2Reskin" placeholder="例如：原版打僵尸 → 换皮为国风捉妖 / 太空机甲守城" />
               </label>
               <label class="field">
-                <span>核心玩法循环 / 30秒试玩流程记录</span>
-                <textarea id="p2Gameplay" rows="5" placeholder="记录核心操作、局内循环、爽点反馈、难度卡点（写得越细，AI 拆出的 Unity 代码越准）"></textarea>
+                <span>核心玩法循环 / 自动采集的官方简介与玩家痛点</span>
+                <textarea id="p2Gameplay" rows="7" placeholder="点击顶部「一键抓实机素材」可自动填充官方简介与玩家评价，也可手动补充手感与卡点"></textarea>
               </label>
               <label class="field">
-                <span>观察到的广告 / 变现触发点</span>
-                <textarea id="p2AdPoints" rows="3" placeholder="例如：第2关必卡槽位弹激励视频、死亡复活看广告、双倍结算"></textarea>
+                <span>广告 / 变现触发点与卡点线索</span>
+                <textarea id="p2AdPoints" rows="4" placeholder="例如：第2关必卡槽位弹激励视频、死亡复活看广告、双倍结算"></textarea>
               </label>
               <div class="form-actions">
                 <span id="p2SaveHint" class="save-hint"></span>
@@ -194,15 +196,15 @@
             </div>
 
             <div class="card">
-              <h3>📸 界面截图与参考图上传（供 Gemini 视觉拆解）</h3>
-              <p class="muted-sm">上传试玩截图（主界面 / 玩法局内 / 结算 / 广告弹窗），自动保存在本地 <code>data/uploads/</code>。</p>
+              <h3>实机截图素材库（供 AI 自动看图拆解）</h3>
+              <p class="muted-sm">支持顶部「一键抓实机素材」自动拉取公开商店实机图，或手动补充试玩截图。</p>
               <label class="upload-zone">
-                <span>+ 点击选择截图 / 参考图（支持 PNG/JPG/WebP）</span>
+                <span>+ 手动补充截图（支持 PNG/JPG/WebP）</span>
                 <input id="p2Upload" type="file" accept="image/*" multiple hidden />
               </label>
               <div id="p2Gallery" class="gallery"></div>
 
-              <h3 style="margin-top:18px">🎬 爆款买量素材链接收集</h3>
+              <h3 style="margin-top:18px">实机试玩与买量参考链接</h3>
               <form id="p2LinkForm" class="inline-form">
                 <input id="p2LinkTitle" placeholder="素材卖点/标题" required />
                 <input id="p2LinkUrl" placeholder="抖音 / 巨量链接" />
@@ -225,8 +227,8 @@
             <h2>AI 拆解复刻 · <span id="p3Title">-</span></h2>
             <div class="head-actions">
               <select id="aiProvider" class="snap-select">
+                <option value="llm">火山方舟 / DeepSeek</option>
                 <option value="gemini">Gemini (视觉)</option>
-                <option value="llm">DeepSeek / OpenAI</option>
               </select>
               <button id="openAiSettings2" class="tool-btn">配置 Key</button>
               <button class="primary-btn" data-goto="4">下一步：打包上架</button>
@@ -456,7 +458,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=dash24"></script>
+  <script src="app.js?v=dash25"></script>
 </body>
 </html>
 

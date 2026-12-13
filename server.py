@@ -11,7 +11,9 @@ import sqlite3
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -1009,28 +1011,276 @@ def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
         base = settings.get("llm_base", "https://api.deepseek.com/v1").rstrip("/")
         model = settings.get("llm_model", "deepseek-chat").strip() or "deepseek-chat"
         if not key:
-            raise ValueError("未配置大模型 API Key，请先点击左下角「AI 配置」填写。")
+            raise ValueError("未配置大模型 API Key，请先点击左下角「系统设置」填写。")
         url = f"{base}/chat/completions"
-        req_body = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": "你是资深小游戏发行制作人与 Unity 主程。请严格按要求用中文输出。"},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0.2 if fast_json else 0.6,
+
+        def _post_llm(user_content):
+            req_body = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "你是资深小游戏发行制作人与 Unity 主程。请严格按要求用中文输出。"},
+                    {"role": "user", "content": user_content},
+                ],
+                "temperature": 0.2 if fast_json else 0.6,
+            }
+            if fast_json and ("volces.com" in base or "v4" in model.lower()):
+                req_body["thinking"] = {"type": "disabled"}
+            payload = json.dumps(req_body).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"]["content"]
+
+        # 若带项目截图且非 fast_json，优先尝试 OpenAI 多模态 image_url；纯文本模型自动降级为纯文本
+        valid_imgs = [p for p in (image_paths or [])[:4] if os.path.isfile(p)] if not fast_json else []
+        if valid_imgs:
+            parts = [{"type": "text", "text": prompt}]
+            for p in valid_imgs:
+                with open(p, "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode("ascii")
+                ext = os.path.splitext(p)[1].lower()
+                mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/webp" if ext == ".webp" else "image/png"
+                parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+            try:
+                return _post_llm(parts)
+            except urllib.error.HTTPError as he:
+                if he.code in (400, 404, 422):
+                    return _post_llm(prompt)
+                raise
+        return _post_llm(prompt)
+
+
+def _match_game_title(target, candidate):
+    """返回 ('exact'|'close'|'none', score)"""
+    t = norm_name(target)
+    base_cand = re.split(r"[-—:：·•™®(\（\[【\|]", candidate or "")[0]
+    c = norm_name(base_cand or candidate)
+    c_full = norm_name(candidate)
+    if not t or not c_full:
+        return "none", 0.0
+    if t == c or t == c_full or (len(t) >= 2 and (t in c_full or c in t)):
+        return "exact", 1.0
+    common = len(set(t) & set(c_full))
+    ratio = common / max(len(set(t)), 1)
+    if common >= 2 and ratio >= 0.55:
+        return "close", ratio
+    return "none", ratio
+
+
+def auto_capture_project_assets(conn, pid):
+    """方案 A：自动从 App Store / Steam 公开接口抓取实机截图、官方简介与玩家真实评论，写入项目素材库。"""
+    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError("项目不存在")
+    game_name = str(prow["name"] or "").strip()
+    if not game_name:
+        raise ValueError("项目缺少游戏名称")
+
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    matched = None
+    match_type = "none"
+    source = ""
+
+    # 1. App Store 公开搜索（先国区，再美区兜底）
+    for country in ("cn", "us"):
+        try:
+            q = urllib.parse.urlencode({"term": game_name, "country": country, "entity": "software", "limit": 6})
+            req = urllib.request.Request(f"https://itunes.apple.com/search?{q}", headers=headers)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                hits = json.loads(resp.read().decode("utf-8")).get("results") or []
+            best_hit, best_type, best_score = None, "none", 0.0
+            for h in hits:
+                mt, sc = _match_game_title(game_name, h.get("trackName") or "")
+                if mt == "exact":
+                    best_hit, best_type, best_score = h, "exact", 1.0
+                    break
+                if mt == "close" and sc > best_score:
+                    best_hit, best_type, best_score = h, "close", sc
+            if best_hit:
+                matched = {
+                    "trackName": best_hit.get("trackName") or game_name,
+                    "trackId": best_hit.get("trackId"),
+                    "country": country,
+                    "description": (best_hit.get("description") or "").strip(),
+                    "releaseNotes": (best_hit.get("releaseNotes") or "").strip(),
+                    "rating": round(float(best_hit.get("averageUserRating") or 0), 2),
+                    "ratingCount": int(best_hit.get("userRatingCount") or 0),
+                    "storeUrl": best_hit.get("trackViewUrl") or "",
+                    "screenshots": (best_hit.get("screenshotUrls") or [])[:6],
+                }
+                match_type = best_type
+                source = f"App Store ({'国区' if country == 'cn' else '美区'})"
+                break
+        except Exception:
+            continue
+
+    # 2. 若 App Store 无精准匹配，再查 Steam 商店公开接口
+    if not matched:
+        try:
+            q = urllib.parse.urlencode({"term": game_name, "l": "schinese", "cc": "cn"})
+            req = urllib.request.Request(f"https://store.steampowered.com/api/storesearch/?{q}", headers=headers)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                items = json.loads(resp.read().decode("utf-8")).get("items") or []
+            for it in items[:5]:
+                mt, _ = _match_game_title(game_name, it.get("name") or "")
+                if mt in ("exact", "close"):
+                    appid = it.get("id")
+                    req2 = urllib.request.Request(
+                        f"https://store.steampowered.com/api/appdetails?appids={appid}&l=schinese", headers=headers
+                    )
+                    with urllib.request.urlopen(req2, timeout=12) as r2:
+                        det = (json.loads(r2.read().decode("utf-8")).get(str(appid)) or {}).get("data") or {}
+                    shots = [s.get("path_thumbnail") or s.get("path_full") for s in (det.get("screenshots") or [])[:6] if s]
+                    matched = {
+                        "trackName": det.get("name") or it.get("name") or game_name,
+                        "trackId": appid,
+                        "country": "cn",
+                        "description": re.sub(r"<[^>]+>", "", det.get("short_description") or det.get("about_the_game") or "")[:600],
+                        "releaseNotes": "",
+                        "rating": 0,
+                        "ratingCount": 0,
+                        "storeUrl": f"https://store.steampowered.com/app/{appid}/",
+                        "screenshots": shots,
+                    }
+                    match_type = mt
+                    source = "Steam 商店"
+                    break
+        except Exception:
+            pass
+
+    # 3. 拉取真实玩家评论（App Store 公开 RSS）
+    reviews_good, reviews_pain, ad_clues = [], [], []
+    if matched and source.startswith("App Store") and matched.get("trackId"):
+        try:
+            rev_url = f"https://itunes.apple.com/{matched['country']}/rss/customerreviews/id={matched['trackId']}/sortBy=mostRecent/json"
+            with urllib.request.urlopen(urllib.request.Request(rev_url, headers=headers), timeout=10) as rr:
+                entries = json.loads(rr.read().decode("utf-8")).get("feed", {}).get("entry") or []
+            for e in entries:
+                if "im:rating" not in e:
+                    continue
+                stars = int(e["im:rating"]["label"])
+                txt = re.sub(r"\s+", " ", (e.get("content", {}).get("label") or "").strip())
+                if len(txt) < 6:
+                    continue
+                if any(k in txt for k in ("广告", "激励", "氪", "充钱", "充值", "体力", "卡关", "内购", "付费", "弹窗")):
+                    if len(ad_clues) < 6:
+                        ad_clues.append(f"[{stars}★] {txt[:85]}")
+                if stars <= 3 and len(reviews_pain) < 6:
+                    reviews_pain.append(f"[{stars}★] {txt[:85]}")
+                elif stars >= 4 and len(reviews_good) < 4:
+                    reviews_good.append(f"[{stars}★] {txt[:85]}")
+        except Exception:
+            pass
+
+    # 4. 下载高清实机截图写入 data/uploads/<pid>/ 并登记 project_files（去重）
+    saved_shots = 0
+    if matched and matched.get("screenshots"):
+        dest_dir = os.path.join(UPLOAD_DIR, pid)
+        os.makedirs(dest_dir, exist_ok=True)
+        existing_notes = {
+            r["note"] for r in conn.execute("SELECT note FROM project_files WHERE project_id = ?", (pid,)).fetchall()
         }
-        if fast_json and ("volces.com" in base or "v4" in model.lower()):
-            req_body["thinking"] = {"type": "disabled"}
-        payload = json.dumps(req_body).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"]
+        for idx, img_url in enumerate(matched["screenshots"], 1):
+            note_tag = f"auto:{img_url}"
+            if note_tag in existing_notes:
+                continue
+            try:
+                req_i = urllib.request.Request(img_url, headers=headers)
+                with urllib.request.urlopen(req_i, timeout=15) as ir:
+                    raw_img = ir.read()
+                    ct = (ir.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip().lower()
+                if len(raw_img) < 2048:
+                    continue
+                ext = "png" if "png" in ct else "webp" if "webp" in ct else "jpg"
+                mime = f"image/{'jpeg' if ext == 'jpg' else ext}"
+                fid = uuid.uuid4().hex[:10]
+                fname = f"实机截图_{idx}.{ext}"
+                disk_name = f"auto_{idx}_{fid}.{ext}"
+                with open(os.path.join(dest_dir, disk_name), "wb") as f:
+                    f.write(raw_img)
+                rel = f"data/uploads/{pid}/{disk_name}"
+                conn.execute(
+                    "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                    (fid, pid, fname, mime, rel, note_tag, datetime.now().isoformat()),
+                )
+                saved_shots += 1
+            except Exception:
+                continue
+
+    # 5. 自动回填玩法简介、玩家痛点与变现线索，并添加 B站/TapTap 实机试玩直达链接
+    old_notes = str(prow["gameplay_notes"] or "").strip()
+    old_ads = str(prow["ad_points"] or "").strip()
+    try:
+        links = json.loads(prow["capture_links_json"] or "[]")
+    except Exception:
+        links = []
+
+    def add_link(title, url):
+        if url and not any(x.get("url") == url for x in links):
+            links.append({"title": title, "url": url})
+
+    q_name = urllib.parse.quote(game_name)
+    add_link(f"B站实机试玩：{game_name}", f"https://search.bilibili.com/all?keyword={q_name}+%E8%AF%95%E7%8E%A9")
+    add_link(f"TapTap 评价与视频：{game_name}", f"https://www.taptap.cn/search/{q_name}")
+    if matched and matched.get("storeUrl"):
+        add_link(f"{source} 商店页：{matched['trackName']}", matched["storeUrl"])
+
+    if matched:
+        block_lines = [f"【自动采集情报 · {source}（{'精准匹配' if match_type == 'exact' else '近似参考'}：{matched['trackName']}）】"]
+        if matched.get("rating"):
+            block_lines.append(f"评分：{matched['rating']}★（{matched['ratingCount']} 条评价）")
+        if matched.get("description"):
+            desc_clean = re.sub(r"\n{2,}", "\n", matched["description"])[:420]
+            block_lines.append(f"官方玩法简介：{desc_clean}")
+        if reviews_good:
+            block_lines.append("玩家好评亮点：\n" + "\n".join(f"- {x}" for x in reviews_good[:3]))
+        if reviews_pain:
+            block_lines.append("玩家差评/避坑痛点：\n" + "\n".join(f"- {x}" for x in reviews_pain[:4]))
+        auto_block = "\n".join(block_lines)
+        if "【自动采集情报" in old_notes:
+            new_notes = re.sub(r"【自动采集情报[\s\S]*$", auto_block, old_notes).strip()
+        else:
+            new_notes = (old_notes + "\n\n" + auto_block).strip() if old_notes else auto_block
+    else:
+        new_notes = old_notes
+
+    if ad_clues:
+        ad_block = "【评论区提取的变现/卡点线索】\n" + "\n".join(f"- {x}" for x in ad_clues[:5])
+        if "【评论区提取的变现/卡点线索】" in old_ads:
+            new_ads = re.sub(r"【评论区提取的变现/卡点线索】[\s\S]*$", ad_block, old_ads).strip()
+        else:
+            new_ads = (old_ads + "\n\n" + ad_block).strip() if old_ads else ad_block
+    else:
+        new_ads = old_ads
+
+    conn.execute(
+        "UPDATE projects SET gameplay_notes=?, ad_points=?, capture_links_json=?, updated_at=? WHERE project_id=?",
+        (new_notes, new_ads, json.dumps(links, ensure_ascii=False), datetime.now().isoformat(), pid),
+    )
+    conn.commit()
+    return {
+        "ok": True,
+        "matched": bool(matched),
+        "matchType": match_type,
+        "source": source,
+        "trackName": matched["trackName"] if matched else "",
+        "rating": matched["rating"] if matched else 0,
+        "ratingCount": matched["ratingCount"] if matched else 0,
+        "screenshotsSaved": saved_shots,
+        "reviewsCount": len(reviews_good) + len(reviews_pain),
+        "adCluesCount": len(ad_clues),
+        "message": (
+            f"已从 {source} 自动抓取《{matched['trackName']}》实机截图 {saved_shots} 张 + 玩家评论 {len(reviews_good) + len(reviews_pain)} 条"
+            if matched
+            else "全网公开商店暂未搜到同名 App（纯抖音/微信新游），已为你添加 B站/TapTap 实机搜索直达入口，也可手动上传 2~3 张截图。"
+        ),
+        "project": serialize_project(conn, conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()),
+    }
 
 
 def run_batch_ai_eval(conn, board, req_date="", batch_size=15):
@@ -1520,6 +1770,13 @@ class AppHandler(SimpleHTTPRequestHandler):
                     except Exception as ex:
                         return self.send_json({"ok": False, "error": str(ex)}, 400)
 
+                m_ac = re.match(r"^/api/projects/([^/]+)/auto-capture$", parsed.path)
+                if m_ac:
+                    try:
+                        return self.send_json(auto_capture_project_assets(conn, m_ac.group(1)))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
+
                 if parsed.path == "/api/ai/analyze":
                     provider = str(body.get("provider") or "llm")
                     prompt = str(body.get("prompt") or "")
@@ -1527,7 +1784,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                     r = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
                     settings = dict(r) if r else {}
                     img_paths = []
-                    if provider == "gemini" and pid:
+                    if pid:
                         frows = conn.execute(
                             "SELECT rel_path, mime FROM project_files WHERE project_id = ? ORDER BY created_at DESC LIMIT 4",
                             (pid,),

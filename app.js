@@ -488,6 +488,9 @@
     if (res && res.project) {
       await refreshProjects(res.project.projectId);
       gotoPage(2);
+      if (!(res.project.files || []).length) {
+        triggerAutoCapture(res.project.projectId);
+      }
     }
   }
 
@@ -561,7 +564,7 @@
             </div>`
           )
           .join("")
-      : `<div class="muted-sm" style="grid-column:1/-1;padding:12px 0">暂未上传截图，建议上传 2～4 张试玩界面供 Gemini 视觉拆解。</div>`;
+      : `<div class="muted-sm" style="grid-column:1/-1;padding:12px 0">暂无截图，点击顶部「一键抓实机素材」可自动拉取公开商店实机截图。</div>`;
 
     $("#p2LinkList").innerHTML = (p.captureLinks || [])
       .map(
@@ -1089,7 +1092,41 @@
     await loadRankings();
   });
 
+  async function triggerAutoCapture(pid) {
+    const st = $("#p2AutoStatus");
+    const btn = $("#p2AutoCapture");
+    if (st) {
+      st.className = "ai-status";
+      st.textContent = "正在自动检索公开商店实机截图、玩法简介与玩家评价，请稍候...";
+      st.hidden = false;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "自动抓取中..."; }
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(pid)}/auto-capture`, { method: "POST" });
+      const res = await r.json();
+      await refreshProjects(pid);
+      if (st) {
+        st.className = res.ok ? "ai-status ok" : "ai-status err";
+        st.textContent = res.ok ? (res.message || "自动采集完成") : `抓取失败：${res.error || "未知错误"}`;
+        st.hidden = false;
+      }
+    } catch (ex) {
+      if (st) {
+        st.className = "ai-status err";
+        st.textContent = `抓取失败：${ex.message || ex}`;
+        st.hidden = false;
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "一键抓实机素材"; }
+    }
+  }
+
   // 第2页交互
+  $("#p2AutoCapture").addEventListener("click", () => {
+    const p = activeProject();
+    if (p) triggerAutoCapture(p.projectId);
+  });
+
   $("#p2SaveBtn").addEventListener("click", async () => {
     const p = activeProject(); if (!p) return;
     await DataSource.updateProject(p.projectId, {

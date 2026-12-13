@@ -371,7 +371,8 @@
         <label><span>换皮题材方向</span><input id="mpReskin" value="${esc(p.reskinTheme || "")}" placeholder="例如：国风捉妖 / 萌宠收纳" /></label>
         <label><span>核心玩法与灵感笔记</span><textarea id="mpNotes" rows="3" placeholder="随手记试玩感受与广告点">${esc(p.gameplayNotes || "")}</textarea></label>
         <div class="m-btn-row">
-          <label class="m-sub-btn" style="cursor:pointer">+ 手机传截图<input id="mpUp" type="file" accept="image/*" multiple hidden /></label>
+          <button id="mpAuto" class="m-sub-btn">自动抓实机图</button>
+          <label class="m-sub-btn" style="cursor:pointer">+ 传截图<input id="mpUp" type="file" accept="image/*" multiple hidden /></label>
           <button id="mpSave" class="m-primary-btn" style="flex:1">保存</button>
         </div>
         <div id="mpMsg" class="m-msg"></div>
@@ -380,6 +381,19 @@
       <div style="font-size:14px;font-weight:700;margin-top:4px">Unity 上架清单</div>
       <div id="mpChks">${chks.map((c) => `<label class="m-chk ${c.done ? "done" : ""}"><input type="checkbox" data-cid="${esc(c.id)}" ${c.done ? "checked" : ""} /><span>${esc(c.text)}</span></label>`).join("")}</div>
     `);
+    $("#mpAuto").onclick = async () => {
+      $("#mpAuto").disabled = true;
+      $("#mpMsg").textContent = "正在自动抓取公开实机截图与评价...";
+      try {
+        const res = await api(`/api/projects/${encodeURIComponent(p.projectId)}/auto-capture`, { method: "POST" });
+        await loadProjects();
+        openProjectSheet(p.projectId);
+        $("#mpMsg").textContent = res.message || "已抓取完成";
+      } catch (ex) {
+        $("#mpMsg").textContent = "抓取失败：" + ex.message;
+        $("#mpAuto").disabled = false;
+      }
+    };
     $("#mpSave").onclick = async () => {
       await api(`/api/projects/${encodeURIComponent(p.projectId)}`, {
         method: "PUT",
