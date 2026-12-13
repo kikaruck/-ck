@@ -1170,27 +1170,64 @@ def run_cloud_sync(conn):
         req = urllib.request.Request(api, headers={"User-Agent": "aixing-assistant", "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(req, timeout=25) as resp:
             files = json.loads(resp.read().decode("utf-8"))
-    local_dates = set(list_dates(conn))
+    existing_by_date = {}
+    for row in conn.execute("SELECT snapshot_date, board_type FROM snapshots GROUP BY snapshot_date, board_type").fetchall():
+        existing_by_date.setdefault(row["snapshot_date"], set()).add(row["board_type"])
     imported = []
     for f in sorted(files, key=lambda x: x.get("name", "")):
         name = f.get("name", "")
         if not re.match(r"^\d{4}-\d{2}-\d{2}\.json$", name):
             continue
         date_str = name[:10]
-        if date_str in local_dates:
+        have_boards = existing_by_date.get(date_str, set())
+        # 已有完整 6 榜的历史日期直接跳过；缺榜（如国内服务器拉不到 googleplay）则补齐缺失的榜
+        if {"douyin", "wechat", "appstore", "appstore_grossing", "googleplay", "steam"}.issubset(have_boards):
             continue
         raw_req = urllib.request.Request(f["download_url"], headers={"User-Agent": "aixing-assistant"})
         with urllib.request.urlopen(raw_req, timeout=30) as r2:
             snap = json.loads(r2.read().decode("utf-8"))
         total = 0
         for plat, items in (snap.get("boards") or {}).items():
+            if plat in have_boards:
+                continue
             total += upsert_items(conn, date_str, plat, items or [])
-        imported.append({"date": date_str, "count": total})
+        if total > 0:
+            imported.append({"date": date_str, "count": total})
     return {"ok": True, "repo": repo, "imported": imported, "cloudDays": len([x for x in files if x.get("name", "").endswith(".json")])}
 
 
+def run_auto_ai_eval(max_batches=12):
+    """若已配置大模型 Key，自动对各榜新上榜、未评估的游戏补做 AI 玩法与复刻评估。"""
+    with get_conn() as conn:
+        r_cfg = conn.execute("SELECT llm_key, gemini_key FROM ai_settings WHERE id = 1").fetchone()
+        if not r_cfg or not (r_cfg["llm_key"] or r_cfg["gemini_key"]):
+            return 0
+    total_eval = 0
+    batches = 0
+    for board in ("douyin", "wechat", "appstore", "googleplay", "steam"):
+        while batches < max_batches:
+            try:
+                with get_conn() as conn:
+                    res = run_batch_ai_eval(conn, board, "", 15)
+                ev = int(res.get("evaluated") or 0)
+                rem = int(res.get("remaining") or 0)
+                total_eval += ev
+                batches += 1
+                if ev <= 0 or rem <= 0:
+                    break
+                time.sleep(1.5)
+            except Exception as ex:
+                print(f"[自动AI评估] {board} 跳过: {ex}", flush=True)
+                break
+        if batches >= max_batches:
+            break
+    if total_eval > 0:
+        print(f"[自动AI评估] 本轮自动完成 {total_eval} 款新游评估", flush=True)
+    return total_eval
+
+
 def auto_sync_loop():
-    """后台自动同步：启动时先补云端历史，再拉今天的实时榜；之后每 6 小时重复。"""
+    """后台自动同步：启动时先补云端历史与缺失榜，再刷新当天实时榜，并自动 AI 评估新上榜游戏；之后每 4 小时重复。"""
     while True:
         try:
             with get_conn() as conn:
@@ -1201,17 +1238,12 @@ def auto_sync_loop():
                             print(f"[云端同步] 补入 {len(cr['imported'])} 天：{cr['imported']}", flush=True)
                     except Exception as ex:
                         print(f"[云端同步] 失败: {ex}", flush=True)
-                today = datetime.now().strftime("%Y-%m-%d")
-                has_today = conn.execute(
-                    "SELECT count(DISTINCT board_type) FROM snapshots WHERE snapshot_date = ? AND board_type IN ('douyin','wechat','googleplay')",
-                    (today,),
-                ).fetchone()[0] >= 3
-                if not has_today:
-                    r = run_live_sync(conn)
-                    print(f"[自动同步] {r['date']} 共 {r['total']} 条 {r['counts']} {r['errors'] or ''}", flush=True)
+                r = run_live_sync(conn)
+                print(f"[自动同步] {r['date']} 共 {r['total']} 条 {r['counts']} {r['errors'] or ''}", flush=True)
+            run_auto_ai_eval(max_batches=12)
         except Exception as ex:
             print(f"[自动同步] 失败: {ex}", flush=True)
-        time.sleep(6 * 3600)
+        time.sleep(4 * 3600)
 
 
 class AppHandler(SimpleHTTPRequestHandler):
