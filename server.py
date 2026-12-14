@@ -318,6 +318,8 @@ def fetch_gravity_rank(platform="douyin"):
     lists = []
     for lst in ld.get("mainEntity", []) or []:
         lname = str(lst.get("name") or "").split("·")[-1].strip() or "榜单"
+        if platform == "tiktok" and "短剧" in lname:
+            continue
         names = [str(x.get("name") or "").strip() for x in (lst.get("itemListElement") or [])]
         lists.append((lname, [n for n in names if n]))
 
@@ -349,7 +351,7 @@ def fetch_gravity_rank(platform="douyin"):
             score = (200 if li == 0 else 120 if li == 1 else 90) - pos
             g["heat"] = max(g["heat"], score)
 
-    label = "抖音" if platform == "douyin" else "微信"
+    label = {"douyin": "抖音", "wechat": "微信", "tiktok": "TikTok"}.get(platform, platform)
     items = []
     for name, g in merged.items():
         d = detail.get(name, {})
@@ -1451,6 +1453,7 @@ def run_live_sync(conn):
         ("googleplay", lambda: fetch_google_play_featured("US")),
         ("douyin", lambda: fetch_gravity_rank("douyin")),
         ("wechat", lambda: fetch_gravity_rank("wechat")),
+        ("tiktok", lambda: fetch_gravity_rank("tiktok")),
     ]
     for plat, fn in jobs:
         try:
@@ -1507,8 +1510,11 @@ def run_cloud_sync(conn):
             continue
         date_str = name[:10]
         have_boards = existing_by_date.get(date_str, set())
-        # 已有完整 6 榜的历史日期直接跳过；缺榜（如国内服务器拉不到 googleplay）则补齐缺失的榜
-        if {"douyin", "wechat", "appstore", "appstore_grossing", "googleplay", "steam"}.issubset(have_boards):
+        # 已有完整榜单的历史日期直接跳过；缺榜（如国内服务器拉不到 googleplay，或 12-14 起新增 tiktok）则补齐缺失的榜
+        req_boards = {"douyin", "wechat", "appstore", "appstore_grossing", "googleplay", "steam"}
+        if date_str >= "2026-12-14":
+            req_boards.add("tiktok")
+        if req_boards.issubset(have_boards):
             continue
         raw_req = urllib.request.Request(f["download_url"], headers={"User-Agent": "aixing-assistant"})
         with urllib.request.urlopen(raw_req, timeout=30) as r2:
@@ -1531,7 +1537,7 @@ def run_auto_ai_eval(max_batches=12):
             return 0
     total_eval = 0
     batches = 0
-    for board in ("douyin", "wechat", "appstore", "googleplay", "steam"):
+    for board in ("douyin", "wechat", "tiktok", "appstore", "googleplay", "steam"):
         while batches < max_batches:
             try:
                 with get_conn() as conn:

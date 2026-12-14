@@ -23,6 +23,7 @@ def main():
         ("googleplay", lambda: server.fetch_google_play_featured("US")),
         ("douyin", lambda: server.fetch_gravity_rank("douyin")),
         ("wechat", lambda: server.fetch_gravity_rank("wechat")),
+        ("tiktok", lambda: server.fetch_gravity_rank("tiktok")),
     ]
     boards, errors = {}, []
     for plat, fn in jobs:
