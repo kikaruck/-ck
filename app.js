@@ -721,6 +721,16 @@
         `玩法描述：${p.gameplayNotes || "无"}\n广告点位：${p.adPoints || "无"}\n\n` +
         `请直接输出：\n1. 推荐的 Unity 目录结构与 Scene 层级\n2. 核心游戏主循环 C# 脚本骨架（GameManager.cs + LevelData ScriptableObject）\n3. 抖音小游戏 StarkSDK 激励视频广告管理器封装脚本（DouyinAdManager.cs，含编辑器 Mock 测试模式与回调发奖）\n4. Unity WebGL 导出抖音小游戏时的首包与防闪退关键设置提醒。`,
     },
+    demo: {
+      desc: "AI 生成单文件 HTML5 竖屏可玩原型，直接在手机框内试玩核心循环、验证手感与复活广告节奏。",
+      buildPrompt: (p) =>
+        `请为竖屏小游戏《${p.name}》（分类：${p.category}，变现：${p.monetization}，换皮方向：${p.reskinTheme || "默认"}）生成一个**可直接运行的单文件 HTML5 可玩原型 DEMO**。\n` +
+        `核心玩法：${(p.gameplayNotes || "").slice(0, 350)}\n` +
+        `严格要求：\n1. 只输出一个完整的 <!DOCTYPE html>...</html> 代码块，不依赖任何外部图片/字体/CDN（用精美 Emoji/Canvas/SVG 绘制）；\n` +
+        `2. 适配 372x680 竖屏界面，背景与按钮配色清爽有质感，具备完整可玩循环（点击/消除/过关条件/倒计时/得分/连击反馈/第1关与第2关难度递增）；\n` +
+        `3. 失败或卡关时弹出「模拟看激励视频复活/加时」弹窗，点击倒计时3秒后成功发奖继续玩，方便制作人体验变现节奏；\n` +
+        `4. 代码务必零报错、上手即玩。`,
+    },
   };
 
   // 轻量 Markdown → 排版 HTML 渲染器 + 代码块自动拆文件卡片
@@ -855,8 +865,51 @@
       const barEl = $("#p3CodeBar");
       if (!content.trim()) {
         barEl.hidden = true;
-        docEl.innerHTML = `<div class="p3-empty-doc">该岗位交付文档尚未生成，点击右上角 <b>「一键 AI 生成」</b> 即可自动产出。</div>`;
+        docEl.innerHTML = `<div class="p3-empty-doc">${
+          state.aiMod === "demo"
+            ? "还没有生成可玩原型，点击右上角 <b>「一键 AI 生成」</b> 即可直接在手机框里试玩核心玩法。"
+            : "该岗位交付文档尚未生成，点击右上角 <b>「一键 AI 生成」</b> 即可自动产出。"
+        }</div>`;
         state._p3CodeFiles = [];
+      } else if (state.aiMod === "demo") {
+        barEl.hidden = true;
+        state._p3CodeFiles = [];
+        const mHtml = content.match(/<!DOCTYPE html[\s\S]*?<\/html>/i) || content.match(/<html[\s\S]*?<\/html>/i);
+        const demoHtml = mHtml ? mHtml[0] : content;
+        state._p3DemoHtml = demoHtml;
+        docEl.innerHTML = `
+          <div class="p3-demo-stage">
+            <div class="p3-phone-frame">
+              <iframe id="p3DemoFrame" sandbox="allow-scripts allow-same-origin"></iframe>
+            </div>
+            <div class="p3-demo-side">
+              <div class="p3-demo-box">
+                <h4>原型试玩控制</h4>
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                  <button type="button" id="p3DemoReload" class="primary-btn">重新开始试玩</button>
+                  <button type="button" id="p3DemoOpenNew" class="tool-btn">新窗口全屏玩</button>
+                  <button type="button" id="p3DemoDownload" class="tool-btn accent-btn">下载单文件原型 (.html)</button>
+                </div>
+              </div>
+              <div class="p3-demo-box">
+                <h4>制作人快速验手感要点</h4>
+                <ul>
+                  <li><b>前 15 秒上手度</b>：不看教程能不能直接点明白怎么玩？</li>
+                  <li><b>核心爽点反馈</b>：消除/得分/连击瞬间够不够解压？</li>
+                  <li><b>卡关与激励视频点</b>：刻意卡关或超时一次，体验「看广告复活/加时」弹窗转化感；</li>
+                  <li><b>直接发团队对齐</b>：点上方「下载单文件原型 (.html)」可直接发微信/飞书，程序和美术双击就能试玩对齐需求。</li>
+                </ul>
+              </div>
+            </div>
+          </div>`;
+        const frame = $("#p3DemoFrame");
+        if (frame) frame.srcdoc = demoHtml;
+        $("#p3DemoReload").onclick = () => { if (frame) frame.srcdoc = demoHtml; };
+        $("#p3DemoOpenNew").onclick = () => {
+          const blob = new Blob([demoHtml], { type: "text/html;charset=utf-8" });
+          window.open(URL.createObjectURL(blob), "_blank");
+        };
+        $("#p3DemoDownload").onclick = () => downloadTextFile(`${p.name}_可玩原型DEMO.html`, demoHtml);
       } else {
         const rendered = renderP3Markdown(content);
         state._p3CodeFiles = rendered.codeFiles;
