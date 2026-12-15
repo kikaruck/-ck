@@ -597,6 +597,7 @@
     $("#p2Reskin").value = p.reskinTheme || "";
     $("#p2Gameplay").value = nSplit.manual;
     $("#p2AdPoints").value = aSplit.manual;
+    $("#p2AdHook").value = (p.uaPlan && p.uaPlan.adHook) || "";
     $("#p2SaveHint").textContent = "";
 
     // 1. 全宽实机画面画廊
@@ -613,14 +614,17 @@
           .join("")
       : `<div class="muted-sm" style="padding:18px 4px">暂无实机截图，点击顶部「一键抓实机素材」可自动拉取公开商店实机图。</div>`;
 
-    // 1.5 实机试玩视频（从 captureLinks 提取带 bvid 的可播视频）
+    // 1.5 实机试玩视频（支持本地上传录屏 + B站嵌入播放）
     const allLinks = p.captureLinks || [];
     const videos = [];
     const normalLinks = [];
     allLinks.forEach((l, idx) => {
       const mBv = String(l.bvid || l.url || "").match(/BV[0-9A-Za-z]{10}/);
-      if (l.kind === "video" || mBv) {
-        videos.push({ ...l, bvid: l.bvid || mBv[0], _idx: idx });
+      if (l.kind === "local_video") {
+        videos.push({ ...l, vidKey: l.url, _idx: idx });
+      } else if (l.kind === "video" || mBv) {
+        const bv = l.bvid || mBv[0];
+        videos.push({ ...l, bvid: bv, vidKey: bv, _idx: idx });
       } else {
         normalLinks.push({ ...l, _idx: idx });
       }
@@ -629,19 +633,24 @@
     if (videos.length) {
       vCard.hidden = false;
       $("#p2VideoCount").textContent = `（共 ${videos.length} 个 · 页内直接播放）`;
-      if (!state._p2ActiveBv || !videos.some((v) => v.bvid === state._p2ActiveBv)) {
-        state._p2ActiveBv = videos[0].bvid;
+      if (!state._p2ActiveVid || !videos.some((v) => v.vidKey === state._p2ActiveVid)) {
+        state._p2ActiveVid = videos[0].vidKey;
       }
-      const curV = videos.find((v) => v.bvid === state._p2ActiveBv) || videos[0];
+      const curV = videos.find((v) => v.vidKey === state._p2ActiveVid) || videos[0];
       const extBtn = $("#p2VideoOpenExt");
-      extBtn.href = curV.url || `https://www.bilibili.com/video/${curV.bvid}`;
-      extBtn.hidden = false;
-      $("#p2VideoPlayer").innerHTML = `<iframe src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(curV.bvid)}&high_quality=1&danmaku=0&autoplay=0" allowfullscreen="true" referrerpolicy="no-referrer"></iframe>`;
+      if (curV.kind === "local_video") {
+        extBtn.hidden = true;
+        $("#p2VideoPlayer").innerHTML = `<video src="${esc(curV.url)}" controls style="width:100%;height:100%;background:#000"></video>`;
+      } else {
+        extBtn.href = curV.url || `https://www.bilibili.com/video/${curV.bvid}`;
+        extBtn.hidden = false;
+        $("#p2VideoPlayer").innerHTML = `<iframe src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(curV.bvid)}&high_quality=1&danmaku=0&autoplay=0" allowfullscreen="true" referrerpolicy="no-referrer"></iframe>`;
+      }
       $("#p2VideoList").innerHTML = videos
         .map(
-          (v) => `<button type="button" class="p2-vitem ${v.bvid === curV.bvid ? "active" : ""}" data-play-bv="${esc(v.bvid)}">
+          (v) => `<button type="button" class="p2-vitem ${v.vidKey === curV.vidKey ? "active" : ""}" data-play-vid="${esc(v.vidKey)}">
             <span class="p2-vitem-title">${esc(v.title || v.bvid)}</span>
-            <span class="p2-vitem-meta"><span>B站 · ${esc(v.bvid)}</span><span>${v.duration ? `时长 ${esc(v.duration)}` : "点击播放"}</span></span>
+            <span class="p2-vitem-meta"><span>${v.kind === "local_video" ? "本地录屏" : `B站 · ${esc(v.bvid)}`}</span><span>${v.duration ? `时长 ${esc(v.duration)}` : "点击播放"}</span></span>
           </button>`
         )
         .join("");
@@ -689,7 +698,7 @@
       desc: "拆解核心循环、手感爽点、难度曲线，并输出可直接导入 Unity 的 JSON 关卡/数值配置表。",
       buildPrompt: (p) =>
         `请作为资深抖音小游戏制作人，拆解目标爆款《${p.name}》（分类：${p.category}，变现：${p.monetization}，预计复刻周期：${p.cloneCycle}）。\n` +
-        `【我们的试玩与采集记录】\n换皮方向：${p.reskinTheme || "待定"}\n核心玩法记录：${p.gameplayNotes || "无"}\n观察到的广告点：${p.adPoints || "无"}\n\n` +
+        `【我们的试玩与采集记录】\n换皮方向：${p.reskinTheme || "待定"}\n核心玩法记录：${p.gameplayNotes || "无"}\n观察到的广告点：${p.adPoints || "无"}\n买量前5秒吸量钩子：${(p.uaPlan && p.uaPlan.adHook) || "待定"}\n\n` +
         `请输出：\n1. 核心玩法循环（30秒内爽点节奏与操作反馈）\n2. 前10关难度曲线与卡点设计\n3. 可直接导入 Unity 的 JSON 数值配置表（示例字段）\n4. 1-2周快速出包必须砍掉的非核心功能清单。`,
     },
     reskin: {
@@ -1240,12 +1249,61 @@
     const manualAds = $("#p2AdPoints").value.trim();
     const fullNotes = [manualNotes, state._p2AutoNotes].filter(Boolean).join("\n\n");
     const fullAds = [manualAds, state._p2AutoAds].filter(Boolean).join("\n\n");
+    const uaPlan = { ...(p.uaPlan || {}), adHook: $("#p2AdHook").value.trim() };
     await DataSource.updateProject(p.projectId, {
       stageIdx: Math.max(p.stageIdx, 2), reskinTheme: $("#p2Reskin").value,
-      gameplayNotes: fullNotes, adPoints: fullAds,
+      gameplayNotes: fullNotes, adPoints: fullAds, uaPlan,
     });
     await refreshProjects(p.projectId);
     $("#p2SaveHint").textContent = "已保存";
+  });
+
+  $("#p2GenHook").addEventListener("click", async () => {
+    const p = activeProject(); if (!p) return;
+    const btn = $("#p2GenHook");
+    const old = btn.textContent;
+    btn.disabled = true; btn.textContent = "AI 生成中...";
+    try {
+      const res = await DataSource.runAiAnalyze({
+        provider: "llm",
+        projectId: p.projectId,
+        prompt: `请作为资深抖音小游戏买量优化师，针对《${p.name}》（${p.category}，换皮意向：${$("#p2Reskin").value || "待定"}），结合玩法：\n${p.gameplayNotes || ""}\n\n直接输出 3 套高点击率（CTR）的「前 5 秒买量开场钩子」（每套一行：开场画面冲突 + 字幕钩子 + 强迫症/反差爽点），简洁有力，不要废话。`,
+      });
+      if (res && res.ok) {
+        $("#p2AdHook").value = res.text.trim();
+        const uaPlan = { ...(p.uaPlan || {}), adHook: res.text.trim() };
+        await DataSource.updateProject(p.projectId, { uaPlan });
+        await refreshProjects(p.projectId);
+        $("#p2SaveHint").textContent = "已生成并保存买量钩子";
+      } else {
+        alert("生成失败：" + (res?.error || "请检查 AI 配置"));
+      }
+    } finally {
+      btn.disabled = false; btn.textContent = old;
+    }
+  });
+
+  $("#p2UploadVideo").addEventListener("change", async (e) => {
+    const p = activeProject();
+    const file = e.target.files && e.target.files[0];
+    if (!p || !file) return;
+    const st = $("#p2AutoStatus");
+    if (st) { st.className = "ai-status"; st.textContent = `正在上传录屏《${file.name}》并自动抽取 6 张实机关键帧...`; st.hidden = false; }
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/upload-video?filename=${encodeURIComponent(file.name)}`, {
+        method: "POST", body: file,
+      });
+      const res = await r.json();
+      await refreshProjects(p.projectId);
+      if (st) {
+        st.className = res.ok ? "ai-status ok" : "ai-status err";
+        st.textContent = res.ok ? (res.message || "抽帧完成") : `失败：${res.error || "未知错误"}`;
+      }
+    } catch (ex) {
+      if (st) { st.className = "ai-status err"; st.textContent = `上传失败：${ex.message || ex}`; }
+    } finally {
+      e.target.value = "";
+    }
   });
 
   $("#p2Upload").addEventListener("change", async (e) => {
@@ -1278,9 +1336,9 @@
   });
 
   $("#p2VideoList").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-play-bv]");
+    const btn = e.target.closest("[data-play-vid]");
     if (!btn) return;
-    state._p2ActiveBv = btn.dataset.playBv;
+    state._p2ActiveVid = btn.dataset.playVid;
     renderPage2();
   });
 

@@ -1304,6 +1304,37 @@ def auto_capture_project_assets(conn, pid):
             links.append(v)
             added_videos += 1
 
+    # 若公开商店没找到实机截图，则把抓到的 B站视频高清封面作为参考帧入库（避免纯抖音新游画廊为空）
+    if saved_shots == 0 and bili_videos:
+        dest_dir = os.path.join(UPLOAD_DIR, pid)
+        os.makedirs(dest_dir, exist_ok=True)
+        existing_notes = {
+            r["note"] for r in conn.execute("SELECT note FROM project_files WHERE project_id = ?", (pid,)).fetchall()
+        }
+        for idx, v in enumerate(bili_videos[:4], 1):
+            pic_url = v.get("pic") or ""
+            note_tag = f"auto_bili:{pic_url}"
+            if not pic_url or note_tag in existing_notes:
+                continue
+            try:
+                req_i = urllib.request.Request(pic_url, headers={**headers, "Referer": "https://www.bilibili.com/"})
+                with urllib.request.urlopen(req_i, timeout=12) as ir:
+                    raw_img = ir.read()
+                if len(raw_img) < 2048:
+                    continue
+                fid = uuid.uuid4().hex[:10]
+                disk_name = f"bili_{idx}_{fid}.jpg"
+                with open(os.path.join(dest_dir, disk_name), "wb") as f:
+                    f.write(raw_img)
+                rel = f"data/uploads/{pid}/{disk_name}"
+                conn.execute(
+                    "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                    (fid, pid, f"视频参考帧_{idx}.jpg", "image/jpeg", rel, note_tag, datetime.now().isoformat()),
+                )
+                saved_shots += 1
+            except Exception:
+                continue
+
     if matched:
         block_lines = [f"【自动采集情报 · {source}（{'精准匹配' if match_type == 'exact' else '近似参考'}：{matched['trackName']}）】"]
         if matched.get("rating"):
@@ -1733,6 +1764,88 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not parsed.path.startswith("/api/"):
             return self.send_json({"error": "Method not allowed"}, 405)
         try:
+            # 原始二进制上传手机录屏并自动调用 ffmpeg 抽 6 张实机关键帧
+            m_vid = re.match(r"^/api/projects/([^/]+)/upload-video$", parsed.path)
+            if m_vid:
+                import shutil, subprocess
+                pid = m_vid.group(1)
+                qs = parse_qs(parsed.query)
+                orig_name = (qs.get("filename") or ["record.mp4"])[0]
+                ext = os.path.splitext(orig_name)[1].lower()
+                if ext not in (".mp4", ".mov", ".webm", ".m4v"):
+                    ext = ".mp4"
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                if length <= 0 or length > 150 * 1024 * 1024:
+                    return self.send_json({"ok": False, "error": "视频大小需在 150MB 以内"}, 400)
+                raw = self.rfile.read(length)
+                pdir = os.path.join(UPLOAD_DIR, pid)
+                os.makedirs(pdir, exist_ok=True)
+                vid_id = uuid.uuid4().hex[:10]
+                vid_disk = f"vid_{vid_id}{ext}"
+                vid_path = os.path.join(pdir, vid_disk)
+                with open(vid_path, "wb") as f:
+                    f.write(raw)
+                vid_rel = f"data/uploads/{pid}/{vid_disk}"
+
+                # 用 ffprobe + ffmpeg 均匀抽取 6 张实机关键帧
+                frames_saved = 0
+                ff = shutil.which("ffmpeg")
+                fp = shutil.which("ffprobe")
+                if ff:
+                    dur = 12.0
+                    if fp:
+                        try:
+                            out = subprocess.check_output(
+                                [fp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", vid_path],
+                                text=True, timeout=10,
+                            ).strip()
+                            dur = max(2.0, float(out))
+                        except Exception:
+                            pass
+                    with get_conn() as conn:
+                        for i in range(6):
+                            ts = dur * (0.08 + 0.84 * (i / 5.0))
+                            fid = uuid.uuid4().hex[:10]
+                            f_disk = f"vframe_{i+1}_{fid}.jpg"
+                            f_path = os.path.join(pdir, f_disk)
+                            subprocess.run(
+                                [ff, "-y", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", vid_path, "-vframes", "1", "-q:v", "2", f_path],
+                                timeout=20,
+                            )
+                            if os.path.isfile(f_path) and os.path.getsize(f_path) > 1024:
+                                rel = f"data/uploads/{pid}/{f_disk}"
+                                conn.execute(
+                                    "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                                    (fid, pid, f"录屏关键帧_{i+1}.jpg", "image/jpeg", rel, f"vframe:{vid_disk}", datetime.now().isoformat()),
+                                )
+                                frames_saved += 1
+                        # 同时把该录屏加入项目可播视频列表
+                        prow = conn.execute("SELECT capture_links_json FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                        if prow:
+                            try:
+                                links = json.loads(prow["capture_links_json"] or "[]")
+                            except Exception:
+                                links = []
+                            links.insert(0, {
+                                "kind": "local_video",
+                                "title": f"本地录屏：{os.path.basename(orig_name)[:30]}",
+                                "url": "/" + vid_rel,
+                                "duration": f"{int(dur // 60)}:{int(dur % 60):02d}",
+                            })
+                            conn.execute(
+                                "UPDATE projects SET capture_links_json=?, updated_at=? WHERE project_id=?",
+                                (json.dumps(links, ensure_ascii=False), datetime.now().isoformat(), pid),
+                            )
+                        conn.commit()
+                        row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                        return self.send_json({
+                            "ok": True,
+                            "framesSaved": frames_saved,
+                            "message": f"录屏已上传，自动抽取 {frames_saved} 张实机关键帧并加入页内播放器",
+                            "project": serialize_project(conn, row) if row else None,
+                        })
+                return self.send_json({"ok": False, "error": "服务器未安装 ffmpeg，无法自动抽帧"}, 400)
+
             body = self.read_json()
             with get_conn() as conn:
                 if parsed.path in ("/api/snapshots/import", "/api/sync/browser"):

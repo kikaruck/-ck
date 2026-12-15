@@ -178,7 +178,10 @@
           <div class="card p2-section">
             <div class="p2-card-head">
               <h3>实机画面 <span id="p2ShotCount" class="muted-sm"></span></h3>
-              <label class="tool-btn" style="cursor:pointer">+ 补充截图<input id="p2Upload" type="file" accept="image/*" multiple hidden /></label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <label class="tool-btn accent-btn" style="cursor:pointer">+ 上传录屏自动抽帧<input id="p2UploadVideo" type="file" accept="video/*" hidden /></label>
+                <label class="tool-btn" style="cursor:pointer">+ 补充截图<input id="p2Upload" type="file" accept="image/*" multiple hidden /></label>
+              </div>
             </div>
             <div id="p2Gallery" class="p2-shot-strip"></div>
           </div>
@@ -225,6 +228,13 @@
               <label class="field">
                 <span>我计划设计的广告 / 变现点位（选填）</span>
                 <textarea id="p2AdPoints" rows="2" placeholder="例如：复活、双倍结算、解锁槽位、跳关"></textarea>
+              </label>
+              <label class="field">
+                <span style="display:flex;justify-content:space-between;align-items:center">
+                  <span>买量前 5 秒吸量钩子（决定点击率与获客成本）</span>
+                  <button type="button" id="p2GenHook" class="tool-btn" style="padding:3px 10px;font-size:12.5px">AI 反推 3 套买量钩子</button>
+                </span>
+                <textarea id="p2AdHook" rows="3" placeholder="例如：前3秒故意放错食材导致翻车 + 强迫症反转爽感（点右上角可让 AI 自动生成）"></textarea>
               </label>
             </div>
 
@@ -483,7 +493,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=p2vid1"></script>
+  <script src="app.js?v=p2vid2"></script>
 </body>
 </html>
 
