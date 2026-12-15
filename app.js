@@ -723,17 +723,155 @@
     },
   };
 
+  // 轻量 Markdown → 排版 HTML 渲染器 + 代码块自动拆文件卡片
+  function renderP3Markdown(mdText) {
+    const blocks = [];
+    const codeFiles = [];
+    const text = String(mdText || "").replace(/\r\n/g, "\n");
+    // 先提取 fenced code blocks 保护起来
+    const placeholderText = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = blocks.length;
+      const cleanLang = (lang || "text").toLowerCase();
+      // 自动识别代码文件名（如 // PotMatchManager.cs 或 class Foo）
+      let fname = "";
+      const mFirst = code.match(/^(?:\/\/|#)\s*([A-Za-z0-9_.\-/]+\.(?:cs|json|js|ts|txt|shader))/m);
+      const mClass = code.match(/\b(?:class|struct|enum)\s+([A-Za-z0-9_]+)/);
+      if (mFirst) fname = mFirst[1].split("/").pop();
+      else if (cleanLang === "json") fname = `config_${codeFiles.length + 1}.json`;
+      else if (mClass && (cleanLang === "csharp" || cleanLang === "cs")) fname = `${mClass[1]}.cs`;
+      else fname = `snippet_${codeFiles.length + 1}.${cleanLang === "csharp" ? "cs" : cleanLang || "txt"}`;
+      const fIdx = codeFiles.length;
+      codeFiles.push({ fname, lang: cleanLang, code: code.trimEnd() });
+      blocks.push(
+        `<div class="p3-code-card" id="p3code_${fIdx}">
+          <div class="p3-code-head">
+            <span><b>${esc(fname)}</b> · ${esc(cleanLang)}</span>
+            <div class="p3-code-actions">
+              <button type="button" data-copy-code="${fIdx}">复制代码</button>
+              <button type="button" data-dl-code="${fIdx}">下载 ${esc(fname)}</button>
+            </div>
+          </div>
+          <pre>${esc(code.trimEnd())}</pre>
+        </div>`
+      );
+      return `\n@@CODEBLOCK_${idx}@@\n`;
+    });
+
+    const inlineFmt = (s) =>
+      esc(s)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+    const lines = placeholderText.split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) { i++; continue; }
+      const mCb = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
+      if (mCb) { out.push(blocks[Number(mCb[1])]); i++; continue; }
+      // Markdown Table
+      if (trimmed.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const parseRow = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        const headers = parseRow(trimmed);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].trim().includes("|")) {
+          rows.push(parseRow(lines[i]));
+          i++;
+        }
+        out.push(
+          `<div class="p3-table-wrap"><table><thead><tr>${headers.map((h) => `<th>${inlineFmt(h)}</th>`).join("")}</tr></thead><tbody>` +
+            rows.map((r) => `<tr>${headers.map((_, ci) => `<td>${inlineFmt(r[ci] || "")}</td>`).join("")}</tr>`).join("") +
+            `</tbody></table></div>`
+        );
+        continue;
+      }
+      // Headings
+      const mh = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if (mh) {
+        const lvl = mh[1].length;
+        out.push(`<h${lvl}>${inlineFmt(mh[2])}</h${lvl}>`);
+        i++; continue;
+      }
+      if (/^---+$/.test(trimmed)) { out.push(`<hr style="border:0;border-top:1px solid var(--line);margin:18px 0"/>`); i++; continue; }
+      if (trimmed.startsWith(">")) {
+        out.push(`<blockquote>${inlineFmt(trimmed.replace(/^>\s*/, ""))}</blockquote>`);
+        i++; continue;
+      }
+      // Unordered list
+      if (/^[-*•]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+          items.push(`<li>${inlineFmt(lines[i].trim().replace(/^[-*•]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          items.push(`<li>${inlineFmt(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+      out.push(`<p>${inlineFmt(trimmed)}</p>`);
+      i++;
+    }
+    return { html: out.join("\n"), codeFiles };
+  }
+
   function renderPage3() {
     const p = activeProject();
     $("#p3Empty").hidden = Boolean(p);
     $("#p3Content").hidden = !p;
     if (!p) return;
     $("#p3Title").textContent = p.name;
-    document.querySelectorAll("#aiModuleTabs button").forEach((b) => b.classList.toggle("active", b.dataset.mod === state.aiMod));
+    const resMap = p.aiResult || {};
+    document.querySelectorAll("#aiModuleTabs button").forEach((b) => {
+      const m = b.dataset.mod;
+      b.classList.toggle("active", m === state.aiMod);
+      b.classList.toggle("has-doc", Boolean(resMap[m] && resMap[m].trim()));
+    });
     $("#aiModDesc").textContent = AI_MODS[state.aiMod].desc;
-    $("#aiOutput").value = (p.aiResult && p.aiResult[state.aiMod]) || "";
+    const content = resMap[state.aiMod] || "";
+    $("#aiOutput").value = content;
     $("#aiStatus").hidden = true;
     $("#p3SaveHint").textContent = "";
+
+    const isEdit = state.p3View === "edit";
+    $("#p3PreviewWrap").hidden = isEdit;
+    $("#p3EditWrap").hidden = !isEdit;
+    document.querySelectorAll("#p3ViewSeg button").forEach((b) => b.classList.toggle("active", b.dataset.v === (isEdit ? "edit" : "preview")));
+
+    if (!isEdit) {
+      const docEl = $("#p3DocView");
+      const barEl = $("#p3CodeBar");
+      if (!content.trim()) {
+        barEl.hidden = true;
+        docEl.innerHTML = `<div class="p3-empty-doc">该岗位交付文档尚未生成，点击右上角 <b>「一键 AI 生成」</b> 即可自动产出。</div>`;
+        state._p3CodeFiles = [];
+      } else {
+        const rendered = renderP3Markdown(content);
+        state._p3CodeFiles = rendered.codeFiles;
+        docEl.innerHTML = rendered.html;
+        if (rendered.codeFiles.length) {
+          barEl.hidden = false;
+          barEl.innerHTML = `<span class="muted-sm" style="font-weight:600">已拆出 ${rendered.codeFiles.length} 个代码/配置文件：</span>` +
+            rendered.codeFiles
+              .map((cf, idx) => `<span class="p3-code-chip"><span>${esc(cf.fname)}</span><button type="button" data-dl-code="${idx}">下载</button></span>`)
+              .join("");
+        } else {
+          barEl.hidden = true;
+        }
+      }
+    }
   }
 
   // ==================== 第 4 页：Unity 打包与抖音上架 ====================
@@ -1364,7 +1502,50 @@
     const b = e.target.closest("button");
     if (!b) return;
     state.aiMod = b.dataset.mod;
+    state.p3View = "preview";
     renderPage3();
+  });
+
+  $("#p3ViewSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.p3View = b.dataset.v;
+    renderPage3();
+  });
+
+  function downloadTextFile(filename, text) {
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  $("#btnExportMd").addEventListener("click", () => {
+    const p = activeProject(); if (!p) return;
+    const text = (p.aiResult && p.aiResult[state.aiMod]) || $("#aiOutput").value || "";
+    if (!text.trim()) { alert("当前还没有可导出的内容"); return; }
+    const roleMap = { core: "策划案与数值", reskin: "美术资源清单", ads: "广告与变现方案", unity: "程序代码与架构" };
+    downloadTextFile(`${p.name}_${roleMap[state.aiMod] || state.aiMod}.md`, text);
+  });
+
+  $("#p3PreviewWrap").addEventListener("click", async (e) => {
+    const dl = e.target.closest("[data-dl-code]");
+    if (dl) {
+      const cf = (state._p3CodeFiles || [])[Number(dl.dataset.dlCode)];
+      if (cf) downloadTextFile(cf.fname, cf.code);
+      return;
+    }
+    const cp = e.target.closest("[data-copy-code]");
+    if (cp) {
+      const cf = (state._p3CodeFiles || [])[Number(cp.dataset.copyCode)];
+      if (cf) {
+        await navigator.clipboard.writeText(cf.code).catch(() => {});
+        cp.textContent = "已复制";
+        setTimeout(() => { cp.textContent = "复制代码"; }, 1200);
+      }
+    }
   });
 
   $("#btnCopyPrompt").addEventListener("click", async () => {

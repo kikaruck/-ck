@@ -403,7 +403,84 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
   .p2-intel-grid, .p2-bottom-grid, .p2-video-grid { grid-template-columns: 1fr; }
 }
 
-/* 第3页 AI 拆解 */
+/* 第3页 AI 拆解（按岗位交付工作台 + 富文本排版视图） */
+.p3-role-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.p3-role-tabs button {
+  text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; color: var(--text);
+  transition: border-color .15s, background .15s;
+}
+.p3-role-tabs button:hover { border-color: var(--accent); }
+.p3-role-tabs button.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.p3-role-tag {
+  display: inline-block; align-self: flex-start; font-size: 11.5px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px; background: var(--card2); color: var(--muted);
+}
+.p3-role-tabs button.active .p3-role-tag { background: var(--accent); color: #fff; }
+.p3-role-tabs button b { font-size: 16px; font-weight: 700; margin-top: 2px; }
+.p3-role-tabs button small { font-size: 12.5px; color: var(--muted); }
+.p3-role-tabs button.has-doc .p3-role-tag::after { content: " · 已就绪"; }
+.p3-toolbar {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--line);
+}
+.p3-code-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 12px 14px; margin-bottom: 18px; border-radius: 10px;
+  background: var(--card2); border: 1px solid var(--line);
+}
+.p3-code-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px;
+  background: var(--card); border: 1px solid var(--line); font-size: 13px; color: var(--text);
+}
+.p3-code-chip button { color: var(--accent); font-size: 12.5px; font-weight: 600; padding: 0 2px; }
+.p3-doc {
+  font-size: 15px; line-height: 1.8; color: var(--text); max-width: 980px;
+}
+.p3-doc h1 { font-size: 22px; margin: 24px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.p3-doc h2 { font-size: 19px; margin: 22px 0 10px; color: var(--text); }
+.p3-doc h3 { font-size: 16.5px; margin: 18px 0 8px; color: var(--accent); }
+.p3-doc h4 { font-size: 15px; margin: 14px 0 6px; color: var(--text); }
+.p3-doc p { margin: 8px 0; }
+.p3-doc ul, .p3-doc ol { margin: 8px 0 12px 22px; }
+.p3-doc li { margin: 5px 0; }
+.p3-doc code {
+  background: var(--card2); border: 1px solid var(--line); border-radius: 5px;
+  padding: 1px 6px; font-family: Consolas, monospace; font-size: 13.5px; color: var(--accent);
+}
+.p3-doc blockquote {
+  border-left: 3px solid var(--accent); background: var(--card2); padding: 10px 14px;
+  margin: 12px 0; border-radius: 0 8px 8px 0; color: var(--muted);
+}
+.p3-table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; }
+.p3-doc table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.p3-doc th { background: var(--card2); text-align: left; padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.p3-doc td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.p3-doc tr:last-child td { border-bottom: 0; }
+.p3-code-card {
+  margin: 16px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #1a1d24;
+}
+.p3-code-head {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 9px 14px; background: #222631; border-bottom: 1px solid #333948; font-size: 13px; color: #cbd5e1;
+}
+.p3-code-head b { font-family: Consolas, monospace; color: #93c5fd; }
+.p3-code-actions { display: flex; gap: 8px; }
+.p3-code-actions button {
+  background: #2e3444; color: #e2e8f0; border: 1px solid #41495c; border-radius: 6px;
+  padding: 4px 10px; font-size: 12px;
+}
+.p3-code-actions button:hover { border-color: #60a5fa; color: #fff; }
+.p3-code-card pre {
+  margin: 0; padding: 14px 16px; overflow-x: auto; font-family: Consolas, "Courier New", monospace;
+  font-size: 13px; line-height: 1.65; color: #e2e8f0; max-height: 460px;
+}
+.p3-empty-doc {
+  text-align: center; padding: 56px 20px; color: var(--muted); font-size: 15px;
+}
+@media (max-width: 1000px) {
+  .p3-role-tabs { grid-template-columns: repeat(2, 1fr); }
+}
 .ai-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .ai-tabs button {
   background: var(--card); border: 1px solid var(--line); padding: 9px 14px; border-radius: 8px;

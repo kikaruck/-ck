@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=p2vid1" />
+  <link rel="stylesheet" href="styles.css?v=p3ui1" />
 </head>
 <body>
   <div class="shell">
@@ -270,27 +270,60 @@
             </div>
           </header>
 
-          <div class="ai-tabs" id="aiModuleTabs">
-            <button data-mod="core" class="active">1. 核心循环与 JSON 数值表</button>
-            <button data-mod="reskin">2. 3套换皮方案与美术清单</button>
-            <button data-mod="ads">3. IAA 激励点位与变现设计</button>
-            <button data-mod="unity">4. Unity C# 核心骨架 + StarkSDK</button>
+          <div class="p3-role-tabs" id="aiModuleTabs">
+            <button data-mod="core" class="active">
+              <span class="p3-role-tag">发给策划</span>
+              <b>策划案与数值</b>
+              <small id="p3StCore">核心循环 · 关卡曲线 · JSON配置</small>
+            </button>
+            <button data-mod="reskin">
+              <span class="p3-role-tag">发给美术</span>
+              <b>美术资源清单</b>
+              <small id="p3StReskin">换皮方案 · UI与道具资产表</small>
+            </button>
+            <button data-mod="ads">
+              <span class="p3-role-tag">发给运营</span>
+              <b>广告与变现方案</b>
+              <small id="p3StAds">激励视频点位 · 防流失策略</small>
+            </button>
+            <button data-mod="unity">
+              <span class="p3-role-tag">发给程序</span>
+              <b>程序代码与架构</b>
+              <small id="p3StUnity">C#核心骨架 · 广告SDK封装</small>
+            </button>
           </div>
 
           <div class="card">
-            <div class="ai-toolbar">
-              <span id="aiModDesc" class="muted-sm">基于第 2 页采集的玩法和截图，拆解核心循环与可直接导入 Unity 的 JSON 数值配置。</span>
+            <div class="p3-toolbar">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <div class="seg" id="p3ViewSeg">
+                  <button data-v="preview" class="active">排版阅读</button>
+                  <button data-v="edit">编辑原文</button>
+                </div>
+                <span id="aiModDesc" class="muted-sm"></span>
+              </div>
               <div class="head-actions">
-                <button id="btnCopyPrompt" class="tool-btn">📋 零成本复制专业 Prompt</button>
-                <button id="btnRunAi" class="primary-btn">🤖 一键 AI 生成</button>
+                <button id="btnCopyPrompt" class="tool-btn">复制 Prompt</button>
+                <button id="btnExportMd" class="tool-btn">导出发给团队 (.md)</button>
+                <button id="btnCopyOut" class="tool-btn">复制全文</button>
+                <button id="btnRunAi" class="primary-btn">一键 AI 生成</button>
               </div>
             </div>
             <div id="aiStatus" class="ai-status" hidden></div>
-            <textarea id="aiOutput" class="code-box" rows="16" placeholder="点击「🤖 一键 AI 生成」（需配置 API Key），或点击「📋 零成本复制专业 Prompt」贴给任意 AI 后把结果粘回此处保存..."></textarea>
-            <div class="form-actions" style="margin-top:10px">
-              <span id="p3SaveHint" class="save-hint"></span>
-              <button id="btnCopyOut" class="tool-btn">复制产出内容</button>
-              <button id="btnSaveAi" class="tool-btn accent-btn">保存到项目</button>
+
+            <!-- 排版阅读视图（默认展示） -->
+            <div id="p3PreviewWrap">
+              <div id="p3CodeBar" class="p3-code-bar" hidden></div>
+              <article id="p3DocView" class="p3-doc"></article>
+            </div>
+
+            <!-- 原文编辑视图（按需切换） -->
+            <div id="p3EditWrap" hidden>
+              <textarea id="aiOutput" class="code-box" rows="20" placeholder="点击「一键 AI 生成」，或把外部 AI 输出粘贴到此处保存..."></textarea>
+              <div class="form-actions" style="margin-top:10px">
+                <span id="p3SaveHint" class="save-hint"></span>
+                <button id="btnSaveAi" class="tool-btn accent-btn">保存修改</button>
+              </div>
             </div>
           </div>
         </div>
@@ -493,7 +526,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=p2vid2"></script>
+  <script src="app.js?v=p3ui1"></script>
 </body>
 </html>
 
