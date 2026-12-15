@@ -1005,7 +1005,7 @@ def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
         payload = json.dumps({"contents": [{"parts": parts}]}).encode("utf-8")
         req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=240) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         return data["candidates"][0]["content"]["parts"][0]["text"]
     else:
@@ -1025,7 +1025,7 @@ def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
                 ],
                 "temperature": 0.2 if fast_json else 0.6,
             }
-            if fast_json and ("volces.com" in base or "v4" in model.lower()):
+            if "volces.com" in base or "v4" in model.lower():
                 req_body["thinking"] = {"type": "disabled"}
             payload = json.dumps(req_body).encode("utf-8")
             req = urllib.request.Request(
@@ -1034,7 +1034,7 @@ def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=90) as resp:
+            with urllib.request.urlopen(req, timeout=240) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"]
 
