@@ -1286,7 +1286,7 @@
       });
       if (res && res.project) {
         await refreshProjects(res.project.projectId);
-        gotoPage(2);
+        gotoPage(3);
       }
     } else {
       await startCloneFromGame({ id: "manual_" + Date.now(), name, category, monetization, cloneCycle: "1-2周", cloneGrade: "A", hook: idea });
