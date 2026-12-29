@@ -1,5 +1,6 @@
 data/tracker.db
 data/uploads/
+data/backups/
 data/cloud.json
 __pycache__/
 *.pyc

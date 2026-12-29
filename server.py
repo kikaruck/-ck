@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlparse
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+BACKUP_DIR = os.path.join(DATA_DIR, "backups")
+BACKUP_KEEP_DAYS = 14
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -2064,6 +2066,67 @@ def connect_local_mcp_client(client_id):
     raise ValueError("不支持的客户端类型")
 
 
+def backup_sqlite_db(force=False):
+    """使用 SQLite 在线备份 API 做每日冷备份，保留最近 BACKUP_KEEP_DAYS 份，并发读写安全。"""
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    today = datetime.now().strftime("%Y-%m-%d")
+    fname = f"tracker_{today}.db"
+    dst = os.path.join(BACKUP_DIR, fname)
+    if (not force) and os.path.isfile(dst) and os.path.getsize(dst) > 0:
+        return {"ok": True, "skipped": True, "file": fname, "sizeKB": round(os.path.getsize(dst) / 1024, 1)}
+    if not os.path.isfile(DB_PATH):
+        return {"ok": False, "error": "数据库文件不存在"}
+    tmp = dst + ".tmp"
+    src_conn = sqlite3.connect(DB_PATH)
+    dst_conn = sqlite3.connect(tmp)
+    try:
+        src_conn.backup(dst_conn)
+    finally:
+        dst_conn.close()
+        src_conn.close()
+    os.replace(tmp, dst)
+    # 清理超出保留天数的旧备份
+    files = sorted(
+        f for f in os.listdir(BACKUP_DIR)
+        if f.startswith("tracker_") and f.endswith(".db") and os.path.isfile(os.path.join(BACKUP_DIR, f))
+    )
+    removed = []
+    while len(files) > BACKUP_KEEP_DAYS:
+        old = files.pop(0)
+        try:
+            os.remove(os.path.join(BACKUP_DIR, old))
+            removed.append(old)
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "skipped": False,
+        "file": fname,
+        "path": dst,
+        "sizeKB": round(os.path.getsize(dst) / 1024, 1),
+        "kept": len(files),
+        "removed": removed,
+    }
+
+
+def list_sqlite_backups():
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    items = []
+    for f in sorted(os.listdir(BACKUP_DIR), reverse=True):
+        if not (f.startswith("tracker_") and f.endswith(".db")):
+            continue
+        p = os.path.join(BACKUP_DIR, f)
+        if not os.path.isfile(p):
+            continue
+        st = os.stat(p)
+        items.append({
+            "file": f,
+            "sizeKB": round(st.st_size / 1024, 1),
+            "updatedAt": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        })
+    return {"ok": True, "backupDir": BACKUP_DIR, "keepDays": BACKUP_KEEP_DAYS, "backups": items}
+
+
 def auto_sync_loop():
     """后台自动同步：启动时先补云端历史与缺失榜，再刷新当天实时榜，并自动 AI 评估新上榜游戏；之后每 4 小时重复。"""
     while True:
@@ -2079,6 +2142,12 @@ def auto_sync_loop():
                 r = run_live_sync(conn)
                 print(f"[自动同步] {r['date']} 共 {r['total']} 条 {r['counts']} {r['errors'] or ''}", flush=True)
             run_auto_ai_eval(max_batches=12)
+            try:
+                bk = backup_sqlite_db(force=False)
+                if bk.get("ok") and not bk.get("skipped"):
+                    print(f"[自动备份] 已生成 {bk['file']} ({bk['sizeKB']} KB, 当前保留 {bk['kept']} 份)", flush=True)
+            except Exception as ex:
+                print(f"[自动备份] 失败: {ex}", flush=True)
         except Exception as ex:
             print(f"[自动同步] 失败: {ex}", flush=True)
         time.sleep(4 * 3600)
@@ -2289,6 +2358,9 @@ class AppHandler(SimpleHTTPRequestHandler):
                     if host not in ("127.0.0.1", "localhost"):
                         return self.send_json({"ok": True, "isCloud": True, "clients": []})
                     return self.send_json(detect_local_mcp_clients())
+
+                if parsed.path == "/api/backup/list":
+                    return self.send_json(list_sqlite_backups())
 
                 if parsed.path == "/api/dataset/export.jsonl":
                     rows = conn.execute(
@@ -2659,6 +2731,12 @@ class AppHandler(SimpleHTTPRequestHandler):
                     conn.commit()
                     return self.send_json({"ok": True}, cors=True)
 
+                if parsed.path == "/api/backup/now":
+                    try:
+                        return self.send_json(backup_sqlite_db(force=True))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 500)
+
                 if parsed.path == "/api/mcp/connect":
                     host = (self.headers.get("Host") or "").split(":")[0]
                     if host not in ("127.0.0.1", "localhost"):
@@ -2905,6 +2983,12 @@ if __name__ == "__main__":
         sys.stdout = sys.stdout or _log
         sys.stderr = sys.stderr or _log
     init_db()
+    try:
+        bk = backup_sqlite_db(force=False)
+        if bk.get("ok") and not bk.get("skipped"):
+            print(f"[自动备份] 启动冷备完成: {bk['file']} ({bk['sizeKB']} KB)", flush=True)
+    except Exception as ex:
+        print(f"[自动备份] 启动冷备失败: {ex}", flush=True)
     import threading
     threading.Thread(target=auto_sync_loop, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), AppHandler)
