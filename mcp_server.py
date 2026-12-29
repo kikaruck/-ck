@@ -48,17 +48,22 @@ SDK_RULES_TEXT = """# 艾星游科 H5 小游戏开发与爆款铁律（aixing_sd
 
 TOOLS = [
     {
+        "name": "aixing_get_active_project",
+        "description": "一键读取用户在艾星网页当前选中的活跃游戏项目完整情报（含玩法、截图、玩家差评、买量钩子）以及艾星爆款铁律与 aixing_sdk.js 规范。用户说「开始做」「改游戏」时优先调用本工具。",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
         "name": "aixing_list_projects",
         "description": "列出艾星游科平台中的所有游戏复刻/开发项目（含分类、评级、是否有可玩原型、是否已发布到 /play）。",
         "inputSchema": {"type": "object", "properties": {}, "required": []},
     },
     {
         "name": "aixing_get_project_intel",
-        "description": "获取指定项目的完整竞品采集情报：玩法简介、玩家真实好评/差评痛点、换皮方向、买量前5秒钩子、实机截图本地路径及已生成的策划/美术/广告文档。",
+        "description": "获取指定项目的完整竞品采集情报（projectId 可省略，省略时自动使用当前活跃项目）。",
         "inputSchema": {
             "type": "object",
-            "properties": {"projectId": {"type": "string", "description": "项目 ID（可先调用 aixing_list_projects 获取）"}},
-            "required": ["projectId"],
+            "properties": {"projectId": {"type": "string", "description": "可选，留空自动读取当前活跃项目"}},
+            "required": [],
         },
     },
     {
@@ -68,50 +73,50 @@ TOOLS = [
     },
     {
         "name": "aixing_upload_asset",
-        "description": "上传美术图片（透明PNG/JPG/SVG）或音频素材到指定项目目录，返回可在 H5 游戏中直接引用的 URL 路径。",
+        "description": "上传美术图片（透明PNG/JPG/SVG）或音频素材到项目目录（projectId 可省略，默认当前活跃项目），返回可在 H5 游戏中引用的 URL。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "projectId": {"type": "string"},
+                "projectId": {"type": "string", "description": "可选，留空默认当前活跃项目"},
                 "filename": {"type": "string", "description": "文件名如 hero.png / bg.jpg"},
                 "contentBase64": {"type": "string", "description": "文件二进制内容的 base64 编码"},
                 "mime": {"type": "string", "description": "MIME 类型，默认 image/png"},
             },
-            "required": ["projectId", "filename", "contentBase64"],
+            "required": ["filename", "contentBase64"],
         },
     },
     {
         "name": "aixing_push_build",
-        "description": "将 Codex / 反重力 编写好的单文件 HTML5 可玩游戏推送到艾星项目（立即在第 3 页手机框实时预览，并自动记录本次开发轨迹用于未来智能体沉淀）。",
+        "description": "将编写好的单文件 HTML5 可玩游戏推送到艾星项目（projectId 可省略，默认当前活跃项目；立即在第 3 页手机框实时预览并记录开发轨迹）。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "projectId": {"type": "string"},
+                "projectId": {"type": "string", "description": "可选，留空默认当前活跃项目"},
                 "htmlCode": {"type": "string", "description": "完整的 <!DOCTYPE html>...</html> 游戏代码"},
-                "changeNote": {"type": "string", "description": "本次修改/迭代摘要（如：调整第2关为差2步卡点并加入省份榜）"},
+                "changeNote": {"type": "string", "description": "本次修改/迭代摘要"},
             },
-            "required": ["projectId", "htmlCode"],
+            "required": ["htmlCode"],
         },
     },
     {
         "name": "aixing_publish_play",
-        "description": "将项目当前的可玩 H5 游戏一键发布到公开试玩展厅 /play/<slug>，返回可直接手机扫码试玩的路径。",
+        "description": "将项目当前的可玩 H5 游戏一键发布到公开试玩展厅 /play/<slug>（projectId 可省略，默认当前活跃项目）。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "projectId": {"type": "string"},
-                "slug": {"type": "string", "description": "可选自定义短链名（仅字母数字短横线），留空自动生成"},
+                "projectId": {"type": "string", "description": "可选，留空默认当前活跃项目"},
+                "slug": {"type": "string", "description": "可选自定义短链名，留空自动生成"},
                 "description": {"type": "string", "description": "试玩展厅卡片一句话简介"},
             },
-            "required": ["projectId"],
+            "required": [],
         },
     },
     {
         "name": "aixing_get_play_stats",
-        "description": "回读 /play/<slug> 试玩展厅的真实玩家数据：游玩人数、平均时长、重开率、激励视频点击率、分享点击率与地域榜，用于数据驱动调优。",
+        "description": "回读 /play/<slug> 试玩展厅的真实玩家数据：游玩人数、平均时长、重开率、激励视频点击率、分享点击率与地域榜。",
         "inputSchema": {
             "type": "object",
-            "properties": {"slug": {"type": "string", "description": "已发布游戏的 slug（如留空则返回全部已发布游戏统计）"}},
+            "properties": {"slug": {"type": "string", "description": "已发布游戏的 slug（留空则返回全部已发布游戏统计）"}},
             "required": [],
         },
     },
@@ -129,9 +134,44 @@ def log_trajectory(conn, tool_name, project_id, args_summary, result_summary, ok
         pass
 
 
+def _resolve_pid(conn, args):
+    pid = str((args or {}).get("projectId") or "").strip()
+    if pid:
+        return pid
+    return server.get_active_project_id(conn)
+
+
 def handle_tool_call(name, args):
     args = args or {}
     with server.get_conn() as conn:
+        if name == "aixing_get_active_project":
+            pid = _resolve_pid(conn, args)
+            row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+            if not row:
+                raise ValueError("当前暂无活跃项目，请先在艾星网页选品页发起复刻。")
+            p = server.serialize_project(conn, row)
+            res = {
+                "activeProject": {
+                    "projectId": p["projectId"],
+                    "name": p["name"],
+                    "category": p["category"],
+                    "monetization": p["monetization"],
+                    "reskinTheme": p["reskinTheme"],
+                    "gameplayNotes": p["gameplayNotes"],
+                    "adPoints": p["adPoints"],
+                    "adHook": (p.get("uaPlan") or {}).get("adHook", ""),
+                    "screenshots": [
+                        {"filename": f["filename"], "url": "/" + f["rel_path"], "localPath": os.path.join(ROOT_DIR, f["rel_path"])}
+                        for f in (p.get("files") or [])
+                    ],
+                    "hasDemo": bool((p.get("aiResult") or {}).get("demo")),
+                    "currentDemoHtml": ((p.get("aiResult") or {}).get("demo") or "")[:12000],
+                },
+                "sdkAndDesignRules": SDK_RULES_TEXT,
+            }
+            log_trajectory(conn, name, pid, {}, f"loaded active project {p['name']}")
+            return res
+
         if name == "aixing_list_projects":
             rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
             pub_map = {r["project_id"]: r["slug"] for r in conn.execute("SELECT project_id, slug FROM published_games").fetchall()}
@@ -153,7 +193,7 @@ def handle_tool_call(name, args):
             return {"projects": items}
 
         if name == "aixing_get_project_intel":
-            pid = str(args.get("projectId") or "")
+            pid = _resolve_pid(conn, args)
             row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
             if not row:
                 raise ValueError(f"未找到项目 {pid}")
@@ -181,7 +221,7 @@ def handle_tool_call(name, args):
             return {"rules": SDK_RULES_TEXT}
 
         if name == "aixing_upload_asset":
-            pid = str(args.get("projectId") or "")
+            pid = _resolve_pid(conn, args)
             fname = re.sub(r"[^a-zA-Z0-9._\u4e00-\u9fa5-]", "_", str(args.get("filename") or "asset.png"))
             raw = base64.b64decode(str(args.get("contentBase64") or ""))
             mime = str(args.get("mime") or "image/png")
@@ -201,7 +241,7 @@ def handle_tool_call(name, args):
             return {"ok": True, "url": "/" + rel, "fileId": fid}
 
         if name == "aixing_push_build":
-            pid = str(args.get("projectId") or "")
+            pid = _resolve_pid(conn, args)
             html_code = str(args.get("htmlCode") or "")
             change_note = str(args.get("changeNote") or "")
             if len(html_code.strip()) < 50:
@@ -221,7 +261,7 @@ def handle_tool_call(name, args):
             return {"ok": True, "projectId": pid, "codeLength": len(html_code), "message": "已推送到艾星第 3 页「可玩原型 DEMO」实时预览"}
 
         if name == "aixing_publish_play":
-            pid = str(args.get("projectId") or "")
+            pid = _resolve_pid(conn, args)
             res = server.publish_project_to_play(conn, pid, str(args.get("slug") or ""), str(args.get("description") or ""))
             log_trajectory(conn, name, pid, {"slug": res["slug"]}, f"published to {res['playUrl']}")
             return {

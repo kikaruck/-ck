@@ -1181,6 +1181,7 @@
   $("#projectSelect").addEventListener("change", (e) => {
     state.activeProjectId = e.target.value;
     localStorage.setItem("dy_active_proj", state.activeProjectId);
+    fetch("/api/projects/active", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: state.activeProjectId }) }).catch(() => {});
     renderProjectSidebar();
     renderActiveStage();
   });

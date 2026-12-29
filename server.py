@@ -1630,6 +1630,32 @@ def run_auto_ai_eval(max_batches=12):
     return total_eval
 
 
+ACTIVE_PROJ_PATH = os.path.join(DATA_DIR, "active_project.json")
+
+
+def get_active_project_id(conn=None):
+    try:
+        if os.path.isfile(ACTIVE_PROJ_PATH):
+            pid = str(json.load(open(ACTIVE_PROJ_PATH, "r", encoding="utf-8")).get("projectId") or "").strip()
+            if pid:
+                return pid
+    except Exception:
+        pass
+    if conn is not None:
+        r = conn.execute("SELECT project_id FROM projects ORDER BY updated_at DESC LIMIT 1").fetchone()
+        if r:
+            return r["project_id"]
+    return ""
+
+
+def set_active_project_id(pid):
+    try:
+        with open(ACTIVE_PROJ_PATH, "w", encoding="utf-8") as f:
+            json.dump({"projectId": str(pid or ""), "updatedAt": datetime.now().isoformat()}, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
 def make_game_slug(name, pid=""):
     ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", (name or "").lower()).strip("-")
     if len(ascii_part) >= 3:
@@ -2366,8 +2392,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                         ),
                     )
                     conn.commit()
+                    set_active_project_id(pid)
                     row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
                     return self.send_json({"ok": True, "project": serialize_project(conn, row)})
+
+                if parsed.path == "/api/projects/active":
+                    pid = str(body.get("projectId") or "").strip()
+                    if pid:
+                        set_active_project_id(pid)
+                    return self.send_json({"ok": True, "projectId": get_active_project_id(conn)})
 
                 m_up = re.match(r"^/api/projects/([^/]+)/upload$", parsed.path)
                 if m_up:
