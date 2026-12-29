@@ -824,6 +824,8 @@
     const isEdit = state.p3View === "edit";
     $("#p3PreviewWrap").hidden = isEdit;
     $("#p3EditWrap").hidden = !isEdit;
+    const tb = $("#p3Toolbar");
+    if (tb) tb.hidden = state.aiMod === "demo" && !isEdit;
     const expBtn = $("#btnExportMd");
     if (expBtn) expBtn.hidden = state.aiMod === "demo";
     const teBtn = $("#p3ToggleEdit");
@@ -987,8 +989,18 @@
             });
             const res = await r.json();
             if (res.ok) {
-              const fullUrl = `${location.origin}${res.playUrl}`;
-              $("#p3PlayLinkBox").innerHTML = `已发布：<a href="${esc(res.playUrl)}" target="_blank" style="color:var(--accent);font-weight:600">${esc(fullUrl)} ↗</a> · <a href="/play" target="_blank" style="color:var(--accent)">查看试玩展厅</a>`;
+              const isLocal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+              const scanUrl = isLocal && res.lanUrl ? res.lanUrl : `${location.origin}${res.playUrl}`;
+              const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=6&data=${encodeURIComponent(scanUrl)}`;
+              $("#p3PlayLinkBox").innerHTML = `
+                <div style="display:flex;gap:12px;align-items:center;margin-top:8px;padding:10px;border-radius:10px;background:var(--card);border:1px solid var(--line)">
+                  <img src="${qrSrc}" alt="手机扫码试玩" style="width:112px;height:112px;border-radius:8px;background:#fff;flex:none" />
+                  <div style="min-width:0;font-size:13px;line-height:1.6">
+                    <b>手机扫码即玩</b>${isLocal ? "（需同一 Wi-Fi）" : "（全网可扫）"}<br/>
+                    <a href="${esc(res.playUrl)}" target="_blank" style="color:var(--accent);word-break:break-all">${esc(scanUrl)} ↗</a><br/>
+                    <a href="/play" target="_blank" style="color:var(--muted)">打开试玩展厅 ↗</a>
+                  </div>
+                </div>`;
             } else {
               alert("发布失败：" + (res.error || "未知错误"));
             }

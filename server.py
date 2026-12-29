@@ -22,7 +22,7 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
-HOST = os.environ.get("HOST", "127.0.0.1")
+HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
 APP_USER = os.environ.get("APP_USER", "admin")
 APP_PASS = os.environ.get("APP_PASS", "")
@@ -1782,6 +1782,18 @@ def list_published_games(conn):
     return out
 
 
+def get_lan_ip():
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
 def publish_project_to_play(conn, pid, req_slug="", desc=""):
     prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
     if not prow:
@@ -1805,7 +1817,7 @@ def publish_project_to_play(conn, pid, req_slug="", desc=""):
         (slug, pid, proj["name"], proj.get("category") or "轻度休闲", final_desc, demo, now, now),
     )
     conn.commit()
-    return {"ok": True, "slug": slug, "playUrl": f"/play/{slug}", "stats": get_play_stats(conn, slug)}
+    return {"ok": True, "slug": slug, "playUrl": f"/play/{slug}", "lanUrl": f"http://{get_lan_ip()}:{PORT}/play/{slug}", "stats": get_play_stats(conn, slug)}
 
 
 def build_play_square_html(games):
