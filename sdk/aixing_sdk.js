@@ -15,7 +15,15 @@
       this.slug = opts.slug || opts.gameId || (location.pathname.split("/").pop() || "demo");
       this.adMode = opts.adMode || "mock";
       this.startedAt = Date.now();
-      this.track("game_start", { ref: document.referrer.slice(0, 60) });
+      const ua = navigator.userAgent || "";
+      const device = /iPhone|iPad|iPod/i.test(ua) ? "iOS" : /Android/i.test(ua) ? "Android" : "PC";
+      const hour = new Date().getHours();
+      this._meta = { device, hour };
+      this.track("game_start", { device, hour, ref: document.referrer.slice(0, 60) });
+      // 黄金 30 秒留存自动打点
+      setTimeout(() => {
+        if (document.visibilityState === "visible") this.track("stay_30s", { device });
+      }, 30000);
       if (this._hb) clearInterval(this._hb);
       this._hb = setInterval(() => {
         if (document.visibilityState === "visible") {
@@ -23,6 +31,25 @@
         }
       }, 15000);
       window.addEventListener("beforeunload", () => this.track("session_end", { sec: this.elapsedSec() }, true));
+    },
+
+    // 数值系统验证专用埋点：记录每关开始与结束（含胜负、耗时、失败时剩余目标百分比）
+    trackLevelStart(level) {
+      this._lvStart = Date.now();
+      this.track("level_start", { level: Number(level) || 1, ...(this._meta || {}) });
+    },
+
+    trackLevelEnd(level, info = {}) {
+      const lvSec = this._lvStart ? Math.round((Date.now() - this._lvStart) / 1000) : Number(info.durationSec || 0);
+      const ev = info.win ? "level_win" : "level_fail";
+      this.track(ev, {
+        level: Number(level) || 1,
+        win: Boolean(info.win),
+        lvSec,
+        remainPct: info.remainPct != null ? Number(info.remainPct) : null,
+        adUsed: Boolean(info.adUsed),
+        ...(this._meta || {}),
+      });
     },
 
     elapsedSec() {

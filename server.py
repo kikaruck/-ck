@@ -1734,21 +1734,59 @@ def inject_aixing_sdk(html_code, slug):
 
 def get_play_stats(conn, slug):
     rows = conn.execute(
-        "SELECT session_id, event, duration_sec FROM play_events WHERE slug = ?", (slug,)
+        "SELECT session_id, event, data_json, duration_sec FROM play_events WHERE slug = ?", (slug,)
     ).fetchall()
     sess_max_dur = {}
     sess_events = {}
+    device_cnt = {}
+    level_stats = {}
     for r in rows:
         sid = r["session_id"] or "anon"
         sess_max_dur[sid] = max(sess_max_dur.get(sid, 0), int(r["duration_sec"] or 0))
         sess_events.setdefault(sid, set()).add(r["event"])
+        try:
+            d = json.loads(r["data_json"] or "{}")
+        except Exception:
+            d = {}
+        if r["event"] == "game_start" and d.get("device"):
+            dev = str(d["device"])
+            device_cnt[dev] = device_cnt.get(dev, 0) + 1
+        if r["event"] in ("level_start", "level_win", "level_fail"):
+            lv = int(d.get("level") or 1)
+            ls = level_stats.setdefault(lv, {"level": lv, "starts": 0, "wins": 0, "fails": 0, "remainPcts": [], "secs": []})
+            if r["event"] == "level_start":
+                ls["starts"] += 1
+            elif r["event"] == "level_win":
+                ls["wins"] += 1
+                if d.get("lvSec") is not None:
+                    ls["secs"].append(int(d["lvSec"]))
+            elif r["event"] == "level_fail":
+                ls["fails"] += 1
+                if d.get("remainPct") is not None:
+                    ls["remainPcts"].append(float(d["remainPct"]))
     total_sessions = len(sess_max_dur)
     avg_dur = round(sum(sess_max_dur.values()) / total_sessions, 1) if total_sessions else 0.0
+    stay30_cnt = sum(1 for sid, evs in sess_events.items() if "stay_30s" in evs or sess_max_dur.get(sid, 0) >= 30)
     restart_cnt = sum(1 for evs in sess_events.values() if "game_restart" in evs or "level_retry" in evs)
     ad_cnt = sum(1 for evs in sess_events.values() if "ad_click" in evs or "ad_complete" in evs)
     share_cnt = sum(1 for evs in sess_events.values() if "share_click" in evs)
     win_cnt = sum(1 for r in rows if r["event"] == "level_win")
     fail_cnt = sum(1 for r in rows if r["event"] == "level_fail")
+
+    level_funnel = []
+    for lv in sorted(level_stats):
+        ls = level_stats[lv]
+        denom = max(ls["starts"], ls["wins"] + ls["fails"], 1)
+        level_funnel.append({
+            "level": lv,
+            "starts": ls["starts"],
+            "wins": ls["wins"],
+            "fails": ls["fails"],
+            "passRate": round((ls["wins"] / denom) * 100, 1),
+            "avgWinSec": round(sum(ls["secs"]) / len(ls["secs"]), 1) if ls["secs"] else None,
+            "avgFailRemainPct": round(sum(ls["remainPcts"]) / len(ls["remainPcts"]), 1) if ls["remainPcts"] else None,
+        })
+
     regions = [
         {"region": r["region"], "players": r["cnt"], "passes": r["passes"]}
         for r in conn.execute(
@@ -1760,11 +1798,14 @@ def get_play_stats(conn, slug):
         "slug": slug,
         "totalSessions": total_sessions,
         "avgDurationSec": avg_dur,
+        "stay30sRate": round((stay30_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
         "restartRate": round((restart_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
         "adClickRate": round((ad_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
         "shareClickRate": round((share_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
         "levelWins": win_cnt,
         "levelFails": fail_cnt,
+        "levelFunnel": level_funnel,
+        "deviceBreakdown": device_cnt,
         "regions": regions,
     }
 
