@@ -594,12 +594,16 @@
       }
       const curV = videos.find((v) => v.vidKey === state._p2ActiveVid) || videos[0];
       const extBtn = $("#p2VideoOpenExt");
+      const exBtn = $("#p2ExtractCurVid");
       if (curV.kind === "local_video") {
         extBtn.hidden = true;
+        if (exBtn) exBtn.hidden = true;
         $("#p2VideoPlayer").innerHTML = `<video src="${esc(curV.url)}" controls style="width:100%;height:100%;background:#000"></video>`;
       } else {
-        extBtn.href = curV.url || `https://www.bilibili.com/video/${curV.bvid}`;
+        const vurl = curV.url || `https://www.bilibili.com/video/${curV.bvid}`;
+        extBtn.href = vurl;
         extBtn.hidden = false;
+        if (exBtn) { exBtn.hidden = false; exBtn.dataset.vidUrl = vurl; }
         $("#p2VideoPlayer").innerHTML = `<iframe src="https://player.bilibili.com/player.html?bvid=${encodeURIComponent(curV.bvid)}&high_quality=1&danmaku=0&autoplay=0" allowfullscreen="true" referrerpolicy="no-referrer"></iframe>`;
       }
       $("#p2VideoList").innerHTML = videos
@@ -612,6 +616,32 @@
         .join("");
     } else {
       vCard.hidden = true;
+    }
+
+    // 1.8 原版真实流程与全网玩法拆解蓝图
+    const ua = p.uaPlan || {};
+    const flowMd = [ua.webBreakdown, ua.flowBlueprint].filter(Boolean).join("\n\n---\n\n");
+    const flowCard = $("#p2FlowCard");
+    if (flowCard) {
+      if (flowMd || ua.videoTranscript) {
+        flowCard.hidden = false;
+        $("#p2FlowBody").innerHTML = flowMd
+          ? renderMarkdown(flowMd)
+          : `<div class="muted-sm">已提取视频解说字幕，点击右上角「重新抓取更新」可自动结合全网攻略生成 4 段式流程蓝图。</div>`;
+        const srcs = ua.webGuideSources || [];
+        $("#p2FlowSources").innerHTML = srcs
+          .map((s) => `<a class="p2-link-pill" href="${esc(s.url)}" target="_blank" rel="noopener">📄 ${esc((s.title || "").slice(0, 26))} ↗</a>`)
+          .join("");
+        const tBox = $("#p2TranscriptBox");
+        if (ua.videoTranscript) {
+          tBox.hidden = false;
+          $("#p2TranscriptText").textContent = ua.videoTranscript;
+        } else {
+          tBox.hidden = true;
+        }
+      } else {
+        flowCard.hidden = true;
+      }
     }
 
     // 2. 结构化情报看板（无文本框、无滚动条）
@@ -1634,12 +1664,67 @@
     }
   });
 
+  async function runCaptureGuides() {
+    const p = activeProject();
+    if (!p) return;
+    const st = $("#p2AutoStatus");
+    const btn = $("#p2CaptureGuides");
+    const oldTxt = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "抓取拆解中..."; }
+    if (st) { st.className = "ai-status"; st.textContent = `正在检索《${p.name}》全网真实玩法攻略与深度拆解，并提炼 4 段式流程蓝图...`; st.hidden = false; }
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/capture-guides`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      const res = await r.json();
+      await refreshProjects(p.projectId);
+      if (st) {
+        st.className = res.ok ? "ai-status ok" : "ai-status err";
+        st.textContent = res.ok ? (res.message || "抓取完成") : `失败：${res.error || "未知错误"}`;
+      }
+    } catch (ex) {
+      if (st) { st.className = "ai-status err"; st.textContent = `抓取失败：${ex.message || ex}`; }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt || "抓全网玩法拆解"; }
+    }
+  }
+  $("#p2CaptureGuides")?.addEventListener("click", runCaptureGuides);
+  $("#p2ReCaptureGuides")?.addEventListener("click", runCaptureGuides);
+
+  async function runCaptureVideoUrl(vidUrl) {
+    const p = activeProject();
+    if (!p || !vidUrl || !vidUrl.trim()) return;
+    const st = $("#p2AutoStatus");
+    if (st) { st.className = "ai-status"; st.textContent = `正在拉取视频《${vidUrl.trim()}》并抽取 12 张时间轴实机帧 + 提取解说字幕（约 15~40 秒）...`; st.hidden = false; }
+    try {
+      const r = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/capture-video-url`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: vidUrl.trim() }),
+      });
+      const res = await r.json();
+      await refreshProjects(p.projectId);
+      if (st) {
+        st.className = res.ok ? "ai-status ok" : "ai-status err";
+        st.textContent = res.ok ? (res.message || "抽帧完成") : `失败：${res.error || "未知错误"}`;
+      }
+    } catch (ex) {
+      if (st) { st.className = "ai-status err"; st.textContent = `解析失败：${ex.message || ex}`; }
+    }
+  }
+  $("#p2CaptureVidUrl")?.addEventListener("click", async () => {
+    const u = prompt("粘贴 B站/YouTube 实机试玩或玩法解说链接（或直接填 BV 号）：");
+    if (u && u.trim()) await runCaptureVideoUrl(u);
+  });
+  $("#p2ExtractCurVid")?.addEventListener("click", async (e) => {
+    const u = e.currentTarget.dataset.vidUrl;
+    if (u) await runCaptureVideoUrl(u);
+  });
+
   $("#p2UploadVideo").addEventListener("change", async (e) => {
     const p = activeProject();
     const file = e.target.files && e.target.files[0];
     if (!p || !file) return;
     const st = $("#p2AutoStatus");
-    if (st) { st.className = "ai-status"; st.textContent = `正在上传录屏《${file.name}》并自动抽取 6 张实机关键帧...`; st.hidden = false; }
+    if (st) { st.className = "ai-status"; st.textContent = `正在上传录屏《${file.name}》并按时间轴抽取 12 张实机关键帧...`; st.hidden = false; }
     try {
       const r = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/upload-video?filename=${encodeURIComponent(file.name)}`, {
         method: "POST", body: file,

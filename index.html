@@ -156,7 +156,8 @@
           <header class="page-head">
             <h2>体验与采集 · <span id="p2Title">-</span></h2>
             <div class="head-actions">
-              <button id="p2AutoCapture" class="tool-btn accent-btn">一键抓实机素材</button>
+              <button id="p2CaptureGuides" class="tool-btn accent-btn">抓全网玩法拆解</button>
+              <button id="p2AutoCapture" class="tool-btn">抓商店素材</button>
               <a id="p2Douyin" class="tool-btn" target="_blank" rel="noopener">抖音视频</a>
               <a id="p2Cc" class="tool-btn" target="_blank" rel="noopener">巨量创意</a>
               <button class="primary-btn" data-goto="3">下一步：AI 拆解</button>
@@ -169,7 +170,8 @@
             <div class="p2-card-head">
               <h3>实机画面 <span id="p2ShotCount" class="muted-sm"></span></h3>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <label class="tool-btn accent-btn" style="cursor:pointer">+ 上传录屏自动抽帧<input id="p2UploadVideo" type="file" accept="video/*" hidden /></label>
+                <button id="p2CaptureVidUrl" type="button" class="tool-btn accent-btn">+ 贴B站/视频链接抽12帧</button>
+                <label class="tool-btn" style="cursor:pointer">+ 上传录屏抽12帧<input id="p2UploadVideo" type="file" accept="video/*" hidden /></label>
                 <label class="tool-btn" style="cursor:pointer">+ 补充截图<input id="p2Upload" type="file" accept="image/*" multiple hidden /></label>
               </div>
             </div>
@@ -180,12 +182,29 @@
           <div id="p2VideoCard" class="card p2-section" hidden>
             <div class="p2-card-head">
               <h3>实机试玩视频 <span id="p2VideoCount" class="muted-sm"></span></h3>
-              <a id="p2VideoOpenExt" class="tool-btn" target="_blank" rel="noopener" hidden>B站原页 ↗</a>
+              <div style="display:flex;gap:8px;align-items:center">
+                <button id="p2ExtractCurVid" type="button" class="tool-btn accent-btn" hidden>对该视频抽12帧+提解说</button>
+                <a id="p2VideoOpenExt" class="tool-btn" target="_blank" rel="noopener" hidden>B站原页 ↗</a>
+              </div>
             </div>
             <div class="p2-video-grid">
               <div id="p2VideoPlayer" class="p2-video-player"></div>
               <div id="p2VideoList" class="p2-video-list"></div>
             </div>
+          </div>
+
+          <!-- 1.8 原版真实流程与全网玩法拆解蓝图（直接喂给 Codex/MCP，告别猜着复刻） -->
+          <div id="p2FlowCard" class="card p2-section" hidden>
+            <div class="p2-card-head">
+              <h3>原版真实流程与全网拆解蓝图 <span class="muted-sm">（已自动同步给 Codex / MCP）</span></h3>
+              <button id="p2ReCaptureGuides" type="button" class="tool-btn">重新抓取更新</button>
+            </div>
+            <div id="p2FlowBody" class="md-body" style="max-height:360px;overflow:auto;padding:4px 2px"></div>
+            <div id="p2FlowSources" class="p2-link-pills" style="margin-top:10px"></div>
+            <details id="p2TranscriptBox" style="margin-top:10px" hidden>
+              <summary class="muted-sm" style="cursor:pointer">查看自动提取的视频解说/字幕原文</summary>
+              <pre id="p2TranscriptText" style="white-space:pre-wrap;font-size:12px;color:var(--muted);margin-top:6px;max-height:200px;overflow:auto"></pre>
+            </details>
           </div>
 
           <!-- 2. 自动采集情报看板（结构化排版，拒绝塞进小文本框） -->
@@ -541,7 +560,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=mcp7"></script>
+  <script src="app.js?v=mcp8"></script>
 </body>
 </html>
 

@@ -1099,6 +1099,15 @@ def call_llm(provider, settings, prompt, image_paths=None, fast_json=False):
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
                 method="POST",
             )
+            is_cn_api = any(d in base for d in ("volces.com", "deepseek.com", "aliyuncs.com", "bigmodel.cn", "moonshot.cn", "siliconflow.cn"))
+            if is_cn_api:
+                try:
+                    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    with direct_opener.open(req, timeout=240) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    return data["choices"][0]["message"]["content"]
+                except Exception:
+                    pass
             with urllib.request.urlopen(req, timeout=240) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"]
@@ -1455,6 +1464,402 @@ def auto_capture_project_assets(conn, pid):
             )
         ),
         "project": serialize_project(conn, conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()),
+    }
+
+
+def _fmt_mmss(sec):
+    sec = max(0, int(round(sec)))
+    return f"{sec // 60:02d}m{sec % 60:02d}s"
+
+
+def extract_video_keyframes(conn, pid, vid_path, pdir, label_prefix="录屏", num_frames=12, note_tag="vframe"):
+    """用 ffprobe + ffmpeg 按时间轴均匀抽取 num_frames 张带时间戳的真实实机节点帧。"""
+    import shutil, subprocess
+    ff = shutil.which("ffmpeg")
+    fp = shutil.which("ffprobe")
+    if not ff or not os.path.isfile(vid_path):
+        return 0, 0.0
+    dur = 20.0
+    if fp:
+        try:
+            out = subprocess.check_output(
+                [fp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", vid_path],
+                text=True, timeout=12,
+            ).strip()
+            dur = max(2.0, float(out))
+        except Exception:
+            pass
+    span = min(dur, 180.0)
+    frames_saved = 0
+    for i in range(num_frames):
+        ratio = 0.04 + 0.90 * (i / max(1, num_frames - 1))
+        ts = span * ratio
+        mmss = _fmt_mmss(ts)
+        fid = uuid.uuid4().hex[:10]
+        f_disk = f"vframe_{i+1:02d}_{mmss}_{fid}.jpg"
+        f_path = os.path.join(pdir, f_disk)
+        try:
+            subprocess.run(
+                [ff, "-y", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", vid_path, "-vframes", "1", "-q:v", "2", f_path],
+                timeout=20,
+            )
+        except Exception:
+            continue
+        if os.path.isfile(f_path) and os.path.getsize(f_path) > 1024:
+            rel = f"data/uploads/{pid}/{f_disk}"
+            conn.execute(
+                "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                (fid, pid, f"{label_prefix}_{i+1:02d}_{mmss}.jpg", "image/jpeg", rel, f"{note_tag}:{mmss}", datetime.now().isoformat()),
+            )
+            frames_saved += 1
+    return frames_saved, dur
+
+
+def _clean_sub_text(raw_text):
+    lines = []
+    seen = set()
+    for line in (raw_text or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith(("WEBVTT", "Kind:", "Language:", "NOTE")) or "-->" in s or re.match(r"^\d+$", s):
+            continue
+        s = re.sub(r"<[^>]+>", "", s).strip()
+        if s and s not in seen:
+            seen.add(s)
+            lines.append(s)
+    return "\n".join(lines)[:5000]
+
+
+def capture_video_url_assets(conn, pid, raw_url):
+    """通过 yt-dlp 拉取 B站/YouTube 实机试玩或解说视频：抽取 12 张时间轴关键帧 + 提取解说字幕/简介 + 自动整理流程蓝图。"""
+    import tempfile, shutil
+    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError("项目不存在")
+    url = str(raw_url or "").strip()
+    if not url:
+        raise ValueError("请输入视频链接或 BV 号")
+    if re.match(r"^BV[0-9A-Za-z]{10}$", url):
+        url = f"https://www.bilibili.com/video/{url}"
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("请输入有效的 http(s) 视频链接或 B站 BV 号")
+
+    try:
+        import yt_dlp
+    except ImportError:
+        raise ValueError("当前环境未安装 yt-dlp，无法解析外部视频链接（可直接使用本地录屏上传）")
+
+    pdir = os.path.join(UPLOAD_DIR, pid)
+    os.makedirs(pdir, exist_ok=True)
+    tmp_dir = tempfile.mkdtemp(prefix="ax_vid_")
+    vid_title = ""
+    vid_desc = ""
+    transcript = ""
+    frames_saved = 0
+    dur = 0.0
+    chapters_txt = ""
+    try:
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "outtmpl": os.path.join(tmp_dir, "vid.%(ext)s"),
+            "format": "best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best",
+            "max_filesize": 120 * 1024 * 1024,
+            "writesubtitles": True,
+            "writeautomaticsub": True,
+            "subtitleslangs": ["zh-Hans", "zh-CN", "zh", "ai-zh", "en"],
+            "socket_timeout": 20,
+            "noplaylist": True,
+            "http_headers": {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+                "Referer": "https://www.bilibili.com/" if "bilibili.com" in url else url,
+            },
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            vid_title = str(info.get("title") or "").strip()
+            vid_desc = str(info.get("description") or "").strip()[:2000]
+            dur = float(info.get("duration") or 0)
+            chaps = info.get("chapters") or []
+            if chaps:
+                chapters_txt = "\n".join(
+                    f"- {_fmt_mmss(c.get('start_time', 0))} {c.get('title', '')}"
+                    for c in chaps[:20]
+                )
+
+        vid_file = ""
+        for fn in os.listdir(tmp_dir):
+            fp = os.path.join(tmp_dir, fn)
+            ext = os.path.splitext(fn)[1].lower()
+            if ext in (".vtt", ".srt", ".ass") and not transcript:
+                try:
+                    with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                        transcript = _clean_sub_text(f.read())
+                except Exception:
+                    pass
+            elif ext in (".mp4", ".flv", ".mkv", ".webm", ".mov") and os.path.getsize(fp) > 10000:
+                vid_file = fp
+
+        if vid_file:
+            frames_saved, dur2 = extract_video_keyframes(
+                conn, pid, vid_file, pdir,
+                label_prefix="视频实机", num_frames=12, note_tag=f"vidurl:{url[:40]}"
+            )
+            dur = dur2 or dur
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    try:
+        links = json.loads(prow["capture_links_json"] or "[]")
+    except Exception:
+        links = []
+    m_bv = re.search(r"BV[0-9A-Za-z]{10}", url)
+    if m_bv and not any(x.get("bvid") == m_bv.group(0) for x in links):
+        links.insert(0, {
+            "kind": "video", "bvid": m_bv.group(0),
+            "title": vid_title or m_bv.group(0),
+            "url": f"https://www.bilibili.com/video/{m_bv.group(0)}",
+            "duration": _fmt_mmss(dur) if dur else "",
+        })
+    elif not m_bv and not any(x.get("url") == url for x in links):
+        links.insert(0, {"title": f"实机视频：{vid_title or url[:36]}", "url": url})
+
+    try:
+        ua = json.loads(prow["ua_plan_json"] or "{}")
+    except Exception:
+        ua = {}
+    combined_note = []
+    if vid_title:
+        combined_note.append(f"视频标题：{vid_title}（时长 {_fmt_mmss(dur)}）")
+    if chapters_txt:
+        combined_note.append("视频章节节点：\n" + chapters_txt)
+    if vid_desc:
+        combined_note.append("视频简介：\n" + vid_desc[:1000])
+    if transcript:
+        combined_note.append("自动提取的解说/字幕：\n" + transcript[:3500])
+    if combined_note:
+        ua["videoTranscript"] = "\n\n".join(combined_note)
+
+    ai_flow = ""
+    if combined_note:
+        srow = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+        settings = dict(srow) if srow else {}
+        if (settings.get("llm_key") or "").strip():
+            prompt = (
+                f"你是资深游戏制作人。以下是游戏《{prow['name']}》的实机试玩/解说视频信息（已抽取 {frames_saved} 张时间轴实机帧）：\n\n"
+                f"{ua['videoTranscript']}\n\n"
+                "请提炼出一份给程序/AI 复刻用的【真实游玩流程蓝图】，严禁废话，直接输出 3 段：\n"
+                "1. 游戏真实结构定性（单局关卡式还是持续经营/合成/养成/剧情互驱）\n"
+                "2. 前 5 分钟真实界面跳转与完整核心循环链（用 → 串联）\n"
+                "3. 视频中暴露出的必做系统模块与爽点/卡点\n"
+            )
+            try:
+                ai_flow = call_llm("llm", settings, prompt)
+                ua["flowBlueprint"] = ai_flow
+            except Exception:
+                pass
+
+    conn.execute(
+        "UPDATE projects SET capture_links_json=?, ua_plan_json=?, updated_at=? WHERE project_id=?",
+        (json.dumps(links, ensure_ascii=False), json.dumps(ua, ensure_ascii=False), datetime.now().isoformat(), pid),
+    )
+    conn.commit()
+    return {
+        "ok": True,
+        "title": vid_title,
+        "duration": _fmt_mmss(dur) if dur else "",
+        "framesSaved": frames_saved,
+        "hasTranscript": bool(transcript),
+        "hasFlowBlueprint": bool(ai_flow),
+        "message": f"已解析《{vid_title or '实机视频'}》：抽取 {frames_saved} 张时间轴实机帧"
+                   + (" + 提取解说字幕" if transcript else "")
+                   + (" + 生成真实流程蓝图" if ai_flow else ""),
+    }
+
+
+def _strip_html_text(html_str, limit=3500):
+    s = re.sub(r"(?is)<(script|style|noscript|svg|header|footer|nav)[^>]*>.*?</\1>", " ", html_str or "")
+    s = re.sub(r"(?is)<[^>]+>", " ", s)
+    s = re.sub(r"&nbsp;|&#160;", " ", s)
+    s = re.sub(r"&amp;", "&", s)
+    s = re.sub(r"&lt;", "<", s)
+    s = re.sub(r"&gt;", ">", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:limit]
+
+
+def _search_web_bing(query, limit=5):
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    url = f"https://cn.bing.com/search?q={urllib.parse.quote(query)}&count={limit + 3}"
+    results = []
+    try:
+        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(url, headers=headers)
+        with direct_opener.open(req, timeout=12) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+        for m in re.finditer(r'(?is)<li class="b_algo"[^>]*>(.*?)</li>', html):
+            block = m.group(1)
+            lm = re.search(r'(?is)<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block)
+            if not lm:
+                continue
+            href = lm.group(1).replace("&amp;", "&")
+            title = _strip_html_text(lm.group(2), 120)
+            sm = re.search(r'(?is)<p[^>]*>(.*?)</p>', block)
+            snippet = _strip_html_text(sm.group(1), 260) if sm else ""
+            if href.startswith("http") and title:
+                results.append({"title": title, "url": href, "snippet": snippet})
+            if len(results) >= limit:
+                break
+    except Exception:
+        pass
+    return results
+
+
+def _fetch_taptap_gameplay_info(game_name):
+    """通过 TapTap 官方 WebAPI 获取游戏真实标签、完整玩法介绍与详情页链接。"""
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"}
+    xua = "X-UA=V%3D1%26PN%3DWebApp%26LANG%3Dzh_CN%26VN_CODE%3D102%26LOC%3DCN%26PLT%3DPC"
+    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        surl = f"https://www.taptap.cn/webapiv2/search/v2/app?kw={urllib.parse.quote(game_name)}&from=0&limit=3&{xua}"
+        with direct_opener.open(urllib.request.Request(surl, headers=headers), timeout=10) as r:
+            sdata = json.loads(r.read().decode("utf-8", errors="ignore"))
+        items = (sdata.get("data") or {}).get("list") or []
+        app_id = None
+        for it in items:
+            a = it.get("app") or {}
+            if a.get("id"):
+                app_id = a["id"]
+                break
+        if not app_id:
+            return None
+        durl = f"https://www.taptap.cn/webapiv2/app/v4/detail?id={app_id}&{xua}"
+        with direct_opener.open(urllib.request.Request(durl, headers=headers), timeout=10) as r:
+            ddata = json.loads(r.read().decode("utf-8", errors="ignore"))
+        app = ddata.get("data") or {}
+        tags = [t.get("value") for t in (app.get("tags") or []) if t.get("value")]
+        desc_raw = str((app.get("description") or {}).get("text") or "")
+        desc_txt = _strip_html_text(desc_raw.replace("<br/>", "\n").replace("<br>", "\n"), 2200)
+        return {
+            "appId": app_id,
+            "title": app.get("title") or game_name,
+            "url": f"https://www.taptap.cn/app/{app_id}",
+            "tags": tags[:10],
+            "description": desc_txt,
+        }
+    except Exception:
+        return None
+
+
+def capture_web_gameplay_guides(conn, pid):
+    """一键搜索并抓取 TapTap 官方详情 + B站试玩解说线索 + 全网真实玩法攻略，提炼真实核心循环与全量系统清单。"""
+    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError("项目不存在")
+    game_name = str(prow["name"] or "").strip()
+    if not game_name:
+        raise ValueError("项目名称为空")
+
+    corpus_parts = []
+    sources = []
+    fetched_pages = 0
+
+    # 1. TapTap 官方详情（真实玩法标签 + 完整官方玩法功能说明）
+    tap = _fetch_taptap_gameplay_info(game_name)
+    if tap:
+        sources.append({"title": f"TapTap 官方详情：{tap['title']}", "url": tap["url"]})
+        corpus_parts.append(
+            f"【TapTap 官方玩法详情：{tap['title']}】\n"
+            f"核心标签：{' / '.join(tap['tags'])}\n"
+            f"官方完整玩法说明：\n{tap['description']}"
+        )
+        fetched_pages += 1
+
+    # 2. B站实机试玩/解说视频标题线索
+    bili_vids = fetch_bilibili_videos(game_name, str(prow["category"] or ""), limit=5)
+    if bili_vids:
+        bili_lines = "\n".join(f"- {v.get('title','')}（时长 {v.get('duration','')}）" for v in bili_vids)
+        corpus_parts.append(f"【B站实机试玩/攻略视频列表】\n{bili_lines}")
+        for v in bili_vids[:2]:
+            sources.append({"title": f"B站实机：{v.get('title','')[:28]}", "url": v.get("url") or ""})
+
+    # 3. 全网攻略/拆解搜索（直连 Bing CN）
+    hits = _search_web_bing(f"{game_name} 玩法 攻略 评测 拆解", limit=5) + _search_web_bing(f"{game_name} 游戏 怎么玩 新手攻略 系统", limit=4)
+    uniq = []
+    seen_u = set()
+    for h in hits:
+        if h["url"] not in seen_u:
+            seen_u.add(h["url"])
+            uniq.append(h)
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+    }
+    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for h in uniq[:5]:
+        sources.append({"title": h["title"], "url": h["url"]})
+        entry = f"【来源：{h['title']}】\n摘要：{h['snippet']}"
+        if fetched_pages < 4 and not any(bad in h["url"] for bad in ("bilibili.com/video", "douyin.com", "youtube.com", ".pdf")):
+            try:
+                req = urllib.request.Request(h["url"], headers=headers)
+                with direct_opener.open(req, timeout=8) as resp:
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "text/html" in ctype or not ctype:
+                        raw = resp.read(250000).decode("utf-8", errors="ignore")
+                        body_txt = _strip_html_text(raw, 2200)
+                        if len(body_txt) > 150:
+                            entry += f"\n正文节选：{body_txt}"
+                            fetched_pages += 1
+            except Exception:
+                pass
+        corpus_parts.append(entry)
+
+    try:
+        ua = json.loads(prow["ua_plan_json"] or "{}")
+    except Exception:
+        ua = {}
+    if ua.get("videoTranscript"):
+        corpus_parts.append("【实机视频解说/字幕】\n" + str(ua["videoTranscript"])[:2000])
+    if prow["gameplay_notes"]:
+        corpus_parts.append("【已有商店与评论情报】\n" + str(prow["gameplay_notes"])[:1500])
+
+    corpus = "\n\n---\n\n".join(corpus_parts)
+    if not corpus.strip():
+        raise ValueError("暂未搜到公开玩法攻略，建议上传 1 分钟真机录屏或贴 B站解说链接")
+
+    srow = conn.execute("SELECT * FROM ai_settings WHERE id = 1").fetchone()
+    settings = dict(srow) if srow else {}
+    breakdown = ""
+    if (settings.get("llm_key") or "").strip():
+        prompt = (
+            f"你是 20 年经验的资深游戏制作人与系统策划。请严格基于下面搜集到的真实公开攻略、评测与拆解资料，为《{game_name}》整理一份【高还原度复刻蓝图】，绝对不要凭空编造资料里没依据的玩法，也绝对不要把持续经营/多系统游戏降维成孤立小关卡！\n\n"
+            f"{corpus[:10000]}\n\n"
+            "请严格按以下 4 段输出（简洁、高信息密度，直接给 Codex 照着开发）：\n"
+            "### 一、真实游戏结构定性\n一句话说清原版底层结构（例：持续经营 + 7×9持久棋盘合成 + 顾客订单 + 家具装修 + 剧情互驱）。\n\n"
+            "### 二、真实前 5 分钟流程与核心循环链\n用箭头写出无断点闭环（例：体力 → 生产器产出 → 多级合成 → 顾客订单 → 金币 → 装修任务 → 推进剧情 → 解锁新区域），并列出前 5 分钟玩家依次看到的界面。\n\n"
+            "### 三、全量核心系统与功能清单（P0 / P1 / P2）\n用 Markdown 表格列出每个必做模块（主场景、核心玩法、订单/任务、资源体系、局外养成/装修、剧情/NPC、仓库/商店/活动）的具体内容与优先级。\n\n"
+            "### 四、玩家核心爽点、卡点与复刻避坑提醒\n提炼真实玩家最上头的点和最容易翻车漏掉的细节。"
+        )
+        breakdown = call_llm("llm", settings, prompt)
+    else:
+        breakdown = "（未配置 AI Key，以下为原始检索摘要）\n\n" + corpus[:4000]
+
+    ua["webBreakdown"] = breakdown
+    ua["webGuideSources"] = sources[:6]
+    conn.execute(
+        "UPDATE projects SET ua_plan_json=?, updated_at=? WHERE project_id=?",
+        (json.dumps(ua, ensure_ascii=False), datetime.now().isoformat(), pid),
+    )
+    conn.commit()
+    return {
+        "ok": True,
+        "sourcesCount": len(sources),
+        "fetchedPages": fetched_pages,
+        "webBreakdown": breakdown,
+        "sources": sources[:6],
+        "message": f"已检索 {len(sources)} 篇全网攻略/拆解（精读 {fetched_pages} 篇正文），并生成《{game_name}》真实流程蓝图（已同步给 MCP）",
     }
 
 
@@ -2521,39 +2926,13 @@ class AppHandler(SimpleHTTPRequestHandler):
                     f.write(raw)
                 vid_rel = f"data/uploads/{pid}/{vid_disk}"
 
-                # 用 ffprobe + ffmpeg 均匀抽取 6 张实机关键帧
-                frames_saved = 0
-                ff = shutil.which("ffmpeg")
-                fp = shutil.which("ffprobe")
-                if ff:
-                    dur = 12.0
-                    if fp:
-                        try:
-                            out = subprocess.check_output(
-                                [fp, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", vid_path],
-                                text=True, timeout=10,
-                            ).strip()
-                            dur = max(2.0, float(out))
-                        except Exception:
-                            pass
+                # 用 ffprobe + ffmpeg 按时间轴均匀抽取 12 张带时间戳的实机关键帧
+                if shutil.which("ffmpeg"):
                     with get_conn() as conn:
-                        for i in range(6):
-                            ts = dur * (0.08 + 0.84 * (i / 5.0))
-                            fid = uuid.uuid4().hex[:10]
-                            f_disk = f"vframe_{i+1}_{fid}.jpg"
-                            f_path = os.path.join(pdir, f_disk)
-                            subprocess.run(
-                                [ff, "-y", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", vid_path, "-vframes", "1", "-q:v", "2", f_path],
-                                timeout=20,
-                            )
-                            if os.path.isfile(f_path) and os.path.getsize(f_path) > 1024:
-                                rel = f"data/uploads/{pid}/{f_disk}"
-                                conn.execute(
-                                    "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
-                                    (fid, pid, f"录屏关键帧_{i+1}.jpg", "image/jpeg", rel, f"vframe:{vid_disk}", datetime.now().isoformat()),
-                                )
-                                frames_saved += 1
-                        # 同时把该录屏加入项目可播视频列表
+                        frames_saved, dur = extract_video_keyframes(
+                            conn, pid, vid_path, pdir,
+                            label_prefix="录屏", num_frames=12, note_tag=f"vframe:{vid_disk}"
+                        )
                         prow = conn.execute("SELECT capture_links_json FROM projects WHERE project_id = ?", (pid,)).fetchone()
                         if prow:
                             try:
@@ -2575,7 +2954,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                         return self.send_json({
                             "ok": True,
                             "framesSaved": frames_saved,
-                            "message": f"录屏已上传，自动抽取 {frames_saved} 张实机关键帧并加入页内播放器",
+                            "message": f"录屏已上传，按时间轴抽取 {frames_saved} 张实机关键帧并加入页内播放器（已同步给 Codex / MCP）",
                             "project": serialize_project(conn, row) if row else None,
                         })
                 return self.send_json({"ok": False, "error": "服务器未安装 ffmpeg，无法自动抽帧"}, 400)
@@ -2793,6 +3172,20 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if m_ac:
                     try:
                         return self.send_json(auto_capture_project_assets(conn, m_ac.group(1)))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
+
+                m_vu = re.match(r"^/api/projects/([^/]+)/capture-video-url$", parsed.path)
+                if m_vu:
+                    try:
+                        return self.send_json(capture_video_url_assets(conn, m_vu.group(1), body.get("url") or ""))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
+
+                m_cg = re.match(r"^/api/projects/([^/]+)/capture-guides$", parsed.path)
+                if m_cg:
+                    try:
+                        return self.send_json(capture_web_gameplay_guides(conn, m_cg.group(1)))
                     except Exception as ex:
                         return self.send_json({"ok": False, "error": str(ex)}, 400)
 

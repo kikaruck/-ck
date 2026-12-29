@@ -230,6 +230,10 @@ def handle_tool_call(name, args, forced_pid=""):
                 "gameplayNotes": p["gameplayNotes"],
                 "adPoints": p["adPoints"],
                 "adHook": (p.get("uaPlan") or {}).get("adHook", ""),
+                "webBreakdown": (p.get("uaPlan") or {}).get("webBreakdown", ""),
+                "flowBlueprint": (p.get("uaPlan") or {}).get("flowBlueprint", ""),
+                "videoTranscript": (p.get("uaPlan") or {}).get("videoTranscript", ""),
+                "webGuideSources": (p.get("uaPlan") or {}).get("webGuideSources", []),
                 "screenshots": [
                     {"filename": f["filename"], "url": "/" + f["rel_path"], "localPath": os.path.join(ROOT_DIR, f["rel_path"])}
                     for f in (p.get("files") or [])
