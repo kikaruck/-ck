@@ -851,12 +851,11 @@
                 <div id="p3PlayLinkBox" class="muted-sm" style="margin-top:10px"></div>
               </div>
               <div class="p3-demo-box">
-                <h4>一句话让 Codex / 反重力 自动接入</h4>
-                <p class="muted-sm" style="margin-bottom:8px">不用手动改配置，直接复制下面这句话发给 Codex 或反重力即可自动连上并开始改这款游戏：</p>
-                <pre id="p3McpCfg" style="margin:0;padding:10px 12px;border-radius:8px;background:#161922;color:#e2e8f0;font-size:12.5px;white-space:pre-wrap;line-height:1.6;border:1px solid var(--line)"></pre>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap">
+                <h4>本机 AI 编程工具 · 一键自动连接</h4>
+                <div id="p3McpClients" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"></div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
                   <span id="p3McpStat" class="muted-sm"></span>
-                  <button type="button" id="p3CopyMcp" class="primary-btn">复制给 Codex / 反重力</button>
+                  <button type="button" id="p3CopyMcp" class="tool-btn">复制造游指令</button>
                 </div>
               </div>
               <div class="p3-demo-box">
@@ -872,13 +871,59 @@
         const frame = $("#p3DemoFrame");
         if (frame) frame.srcdoc = demoHtml;
         const mcpUrl = `${location.origin}/mcp`;
-        const mcpPrompt = `请帮我接入艾星游科 MCP（地址：${mcpUrl}），读取项目《${p.name}》（ID: ${p.projectId}）的竞品情报与爆款规范，帮我优化这款 H5 小游戏（第1关15秒爽过、第2关差2步卡点、带地域排行与破防战绩分享），完成后推送回艾星预览并发布到 /play。`;
-        $("#p3McpCfg").textContent = mcpPrompt;
+        const mcpPrompt = `请通过 aixing-mcp（地址：${mcpUrl}）读取项目《${p.name}》（ID: ${p.projectId}）的竞品情报与爆款规范，优化这款 H5 小游戏（第1关15秒爽过、第2关差2步卡点、带地域排行与破防战绩分享），完成后推送回艾星预览并发布到 /play。`;
         $("#p3CopyMcp").onclick = async () => {
           await navigator.clipboard.writeText(mcpPrompt).catch(() => {});
-          $("#p3CopyMcp").textContent = "已复制，直接发给 Codex 即可";
-          setTimeout(() => { $("#p3CopyMcp").textContent = "复制给 Codex / 反重力"; }, 1600);
+          $("#p3CopyMcp").textContent = "已复制，直接发给 Codex / 反重力";
+          setTimeout(() => { $("#p3CopyMcp").textContent = "复制造游指令"; }, 1600);
         };
+        const renderLocalClients = async () => {
+          const boxC = $("#p3McpClients");
+          if (!boxC) return;
+          try {
+            const res = await fetch("/api/mcp/clients").then((r) => r.json());
+            if (res.isCloud) {
+              boxC.innerHTML = `<div class="muted-sm">当前为云端访问模式，点击下方「复制造游指令」发给 Codex / 反重力 即可通过 <code>${esc(mcpUrl)}</code> 直连。</div>`;
+              return;
+            }
+            const listC = (res.clients || []).filter((c) => c.installed);
+            if (!listC.length) {
+              boxC.innerHTML = `<div class="muted-sm">暂未检测到本机安装的 Codex / 反重力 / Cursor，可直接点击下方「复制造游指令」。</div>`;
+              return;
+            }
+            boxC.innerHTML = listC
+              .map(
+                (c) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line)">
+                  <div>
+                    <b style="font-size:14px">${esc(c.name)}</b>
+                    <div class="muted-sm" style="font-size:12px">${c.loggedIn ? "已安装并登录" : "已安装"} · ${c.connected ? "已自动连接 aixing-mcp" : "未连接"}</div>
+                  </div>
+                  <button type="button" class="${c.connected ? "tool-btn" : "primary-btn"}" data-connect-mcp="${esc(c.id)}" ${c.connected ? "disabled" : ""}>${c.connected ? "✓ 已连接" : "一键自动连接"}</button>
+                </div>`
+              )
+              .join("");
+            boxC.querySelectorAll("[data-connect-mcp]").forEach((btn) => {
+              btn.onclick = async () => {
+                btn.disabled = true; btn.textContent = "连接中...";
+                const r2 = await fetch("/api/mcp/connect", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ client: btn.dataset.connectMcp }),
+                }).then((r) => r.json());
+                if (r2.ok) {
+                  await renderLocalClients();
+                  $("#p3McpStat").textContent = r2.message;
+                } else {
+                  alert("连接失败：" + (r2.error || "未知错误"));
+                  btn.disabled = false; btn.textContent = "一键自动连接";
+                }
+              };
+            });
+          } catch (_) {
+            boxC.innerHTML = `<div class="muted-sm">检测本机客户端失败，可直接点击下方「复制造游指令」。</div>`;
+          }
+        };
+        renderLocalClients();
         fetch("/api/mcp/stats").then((r) => r.json()).then((s) => {
           if (s.ok) $("#p3McpStat").textContent = `已发布 ${s.publishedGames} 款 · 记录 ${s.trajectories} 条 MCP 轨迹 · ${s.playEvents} 条游玩事件`;
         }).catch(() => {});

@@ -1815,6 +1815,109 @@ def build_h5_export_zip(conn, pid):
     return f"{slug}_h5_pack.zip", buf.getvalue()
 
 
+def detect_local_mcp_clients():
+    """检测本机已安装的 AI 编程工具（只检查标准目录与 MCP 配置是否已写入 aixing-mcp，绝不读取任何登录密钥）。"""
+    home = os.path.expanduser("~")
+    mcp_script = os.path.join(ROOT_DIR, "mcp_server.py").replace("\\", "/")
+
+    def json_has_aixing(path):
+        if not os.path.isfile(path):
+            return False
+        try:
+            data = json.load(open(path, "r", encoding="utf-8"))
+            return "aixing-mcp" in (data.get("mcpServers") or {})
+        except Exception:
+            return False
+
+    def toml_has_aixing(path):
+        if not os.path.isfile(path):
+            return False
+        try:
+            txt = open(path, "r", encoding="utf-8", errors="ignore").read()
+            return "mcp_servers.aixing-mcp" in txt or 'mcp_servers."aixing-mcp"' in txt
+        except Exception:
+            return False
+
+    ag_dir = os.path.join(home, ".gemini", "antigravity")
+    ag_cfg = os.path.join(ag_dir, "mcp_config.json")
+    cx_dir = os.path.join(home, ".codex")
+    cx_cfg = os.path.join(cx_dir, "config.toml")
+    cu_dir = os.path.join(home, ".cursor")
+    cu_cfg = os.path.join(cu_dir, "mcp.json")
+
+    return {
+        "ok": True,
+        "mcpScript": mcp_script,
+        "clients": [
+            {
+                "id": "antigravity",
+                "name": "反重力 Antigravity",
+                "installed": os.path.isdir(ag_dir),
+                "loggedIn": os.path.isdir(ag_dir),
+                "connected": json_has_aixing(ag_cfg),
+                "configPath": ag_cfg,
+            },
+            {
+                "id": "codex",
+                "name": "Codex",
+                "installed": os.path.isdir(cx_dir),
+                "loggedIn": os.path.isfile(os.path.join(cx_dir, "auth.json")),
+                "connected": toml_has_aixing(cx_cfg),
+                "configPath": cx_cfg,
+            },
+            {
+                "id": "cursor",
+                "name": "Cursor",
+                "installed": os.path.isdir(cu_dir),
+                "loggedIn": os.path.isdir(cu_dir),
+                "connected": json_has_aixing(cu_cfg),
+                "configPath": cu_cfg,
+            },
+        ],
+    }
+
+
+def connect_local_mcp_client(client_id):
+    """安全将 aixing-mcp 注册到本机指定 AI 编程工具的标准 MCP 配置文件中（保留原有全部配置）。"""
+    home = os.path.expanduser("~")
+    mcp_script = os.path.join(ROOT_DIR, "mcp_server.py").replace("\\", "/")
+
+    if client_id in ("antigravity", "cursor"):
+        cfg_path = (
+            os.path.join(home, ".gemini", "antigravity", "mcp_config.json")
+            if client_id == "antigravity"
+            else os.path.join(home, ".cursor", "mcp.json")
+        )
+        os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+        data = {}
+        if os.path.isfile(cfg_path):
+            try:
+                data = json.load(open(cfg_path, "r", encoding="utf-8"))
+            except Exception:
+                data = {}
+        servers = data.setdefault("mcpServers", {})
+        servers["aixing-mcp"] = {"command": "python", "args": [mcp_script]}
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        return {"ok": True, "client": client_id, "configPath": cfg_path, "message": f"已自动连接 {client_id}（重启或刷新该客户端 MCP 即可生效）"}
+
+    if client_id == "codex":
+        cfg_path = os.path.join(home, ".codex", "config.toml")
+        os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
+        existing = open(cfg_path, "r", encoding="utf-8", errors="ignore").read() if os.path.isfile(cfg_path) else ""
+        if "mcp_servers.aixing-mcp" not in existing and 'mcp_servers."aixing-mcp"' not in existing:
+            block = (
+                '\n[mcp_servers."aixing-mcp"]\n'
+                'command = "python"\n'
+                f'args = ["{mcp_script}"]\n'
+            )
+            with open(cfg_path, "a", encoding="utf-8") as f:
+                f.write(block)
+        return {"ok": True, "client": client_id, "configPath": cfg_path, "message": "已自动写入 Codex MCP 配置（新开 Codex 会话即可直接调用 aixing-mcp）"}
+
+    raise ValueError("不支持的客户端类型")
+
+
 def auto_sync_loop():
     """后台自动同步：启动时先补云端历史与缺失榜，再刷新当天实时榜，并自动 AI 评估新上榜游戏；之后每 4 小时重复。"""
     while True:
@@ -2016,6 +2119,12 @@ class AppHandler(SimpleHTTPRequestHandler):
                     pub_cnt = conn.execute("SELECT count(*) FROM published_games").fetchone()[0]
                     ev_cnt = conn.execute("SELECT count(*) FROM play_events").fetchone()[0]
                     return self.send_json({"ok": True, "trajectories": traj_cnt, "publishedGames": pub_cnt, "playEvents": ev_cnt})
+
+                if parsed.path == "/api/mcp/clients":
+                    host = (self.headers.get("Host") or "").split(":")[0]
+                    if host not in ("127.0.0.1", "localhost"):
+                        return self.send_json({"ok": True, "isCloud": True, "clients": []})
+                    return self.send_json(detect_local_mcp_clients())
 
                 m_exp = re.match(r"^/api/projects/([^/]+)/export-h5$", parsed.path)
                 if m_exp:
@@ -2314,6 +2423,15 @@ class AppHandler(SimpleHTTPRequestHandler):
                     )
                     conn.commit()
                     return self.send_json({"ok": True}, cors=True)
+
+                if parsed.path == "/api/mcp/connect":
+                    host = (self.headers.get("Host") or "").split(":")[0]
+                    if host not in ("127.0.0.1", "localhost"):
+                        return self.send_json({"ok": False, "error": "仅本地运行模式支持自动写入本机客户端配置，云端请使用复制指令直连 /mcp"}, 400)
+                    try:
+                        return self.send_json(connect_local_mcp_client(str(body.get("client") or "")))
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
 
                 if parsed.path == "/api/play/publish":
                     try:
