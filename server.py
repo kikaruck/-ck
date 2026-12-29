@@ -2061,6 +2061,51 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not self.check_auth():
             return
         parsed = urlparse(self.path)
+        # 标准 Streamable HTTP MCP 入口（供 Codex / 反重力 / Cursor 直接通过网址连接）
+        if parsed.path == "/mcp":
+            try:
+                import mcp_server
+                req = self.read_json()
+                req_id = req.get("id")
+                method = req.get("method", "")
+                params = req.get("params") or {}
+                if method == "initialize":
+                    return self.send_json({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "aixing-mcp", "version": "1.0.0"},
+                        },
+                    }, cors=True)
+                if method == "notifications/initialized":
+                    self.send_response(202)
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    return
+                if method == "tools/list":
+                    return self.send_json({"jsonrpc": "2.0", "id": req_id, "result": {"tools": mcp_server.TOOLS}}, cors=True)
+                if method == "tools/call":
+                    tname = params.get("name", "")
+                    targs = params.get("arguments") or {}
+                    try:
+                        out = mcp_server.handle_tool_call(tname, targs)
+                        return self.send_json({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]},
+                        }, cors=True)
+                    except Exception as ex:
+                        return self.send_json({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {"isError": True, "content": [{"type": "text", "text": f"ERROR: {ex}"}]},
+                        }, cors=True)
+                return self.send_json({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}, cors=True)
+            except Exception as ex:
+                return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": str(ex)}}, 500, cors=True)
+
         if not parsed.path.startswith("/api/"):
             return self.send_json({"error": "Method not allowed"}, 405)
         try:

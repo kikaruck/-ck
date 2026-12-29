@@ -851,12 +851,12 @@
                 <div id="p3PlayLinkBox" class="muted-sm" style="margin-top:10px"></div>
               </div>
               <div class="p3-demo-box">
-                <h4>连接 Codex / 反重力 / Cursor（MCP 造游）</h4>
-                <p class="muted-sm" style="margin-bottom:8px">把下方配置粘进 Codex / 反重力 MCP 设置，即可在聊天中直接拉取选品情报、写游戏、推回此手机框预览并一键发布到 <code>/play</code>。</p>
-                <pre id="p3McpCfg" style="margin:0;padding:10px 12px;border-radius:8px;background:#161922;color:#cbd5e1;font-size:12px;overflow-x:auto;border:1px solid var(--line)"></pre>
+                <h4>一句话让 Codex / 反重力 自动接入</h4>
+                <p class="muted-sm" style="margin-bottom:8px">不用手动改配置，直接复制下面这句话发给 Codex 或反重力即可自动连上并开始改这款游戏：</p>
+                <pre id="p3McpCfg" style="margin:0;padding:10px 12px;border-radius:8px;background:#161922;color:#e2e8f0;font-size:12.5px;white-space:pre-wrap;line-height:1.6;border:1px solid var(--line)"></pre>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap">
                   <span id="p3McpStat" class="muted-sm"></span>
-                  <button type="button" id="p3CopyMcp" class="tool-btn">复制 MCP 配置</button>
+                  <button type="button" id="p3CopyMcp" class="primary-btn">复制给 Codex / 反重力</button>
                 </div>
               </div>
               <div class="p3-demo-box">
@@ -871,19 +871,13 @@
           </div>`;
         const frame = $("#p3DemoFrame");
         if (frame) frame.srcdoc = demoHtml;
-        const mcpJson = JSON.stringify({
-          mcpServers: {
-            "aixing-mcp": {
-              command: "python",
-              args: ["e:/yanfa/shuju/mcp_server.py"],
-            },
-          },
-        }, null, 2);
-        $("#p3McpCfg").textContent = mcpJson;
+        const mcpUrl = `${location.origin}/mcp`;
+        const mcpPrompt = `请帮我接入艾星游科 MCP（地址：${mcpUrl}），读取项目《${p.name}》（ID: ${p.projectId}）的竞品情报与爆款规范，帮我优化这款 H5 小游戏（第1关15秒爽过、第2关差2步卡点、带地域排行与破防战绩分享），完成后推送回艾星预览并发布到 /play。`;
+        $("#p3McpCfg").textContent = mcpPrompt;
         $("#p3CopyMcp").onclick = async () => {
-          await navigator.clipboard.writeText(mcpJson).catch(() => {});
-          $("#p3CopyMcp").textContent = "已复制";
-          setTimeout(() => { $("#p3CopyMcp").textContent = "复制 MCP 配置"; }, 1400);
+          await navigator.clipboard.writeText(mcpPrompt).catch(() => {});
+          $("#p3CopyMcp").textContent = "已复制，直接发给 Codex 即可";
+          setTimeout(() => { $("#p3CopyMcp").textContent = "复制给 Codex / 反重力"; }, 1600);
         };
         fetch("/api/mcp/stats").then((r) => r.json()).then((s) => {
           if (s.ok) $("#p3McpStat").textContent = `已发布 ${s.publishedGames} 款 · 记录 ${s.trajectories} 条 MCP 轨迹 · ${s.playEvents} 条游玩事件`;
