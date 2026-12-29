@@ -1784,14 +1784,23 @@ def list_published_games(conn):
 
 def get_lan_ip():
     import socket
+    cands = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip.startswith(("127.", "169.254.", "198.18.", "198.19.")):
+                continue
+            if ip not in cands:
+                cands.append(ip)
     except Exception:
-        return "127.0.0.1"
+        pass
+    for prefix in ("192.168.", "10.", "172."):
+        for ip in cands:
+            if ip.startswith(prefix):
+                return ip
+    if cands:
+        return cands[0]
+    return "127.0.0.1"
 
 
 def publish_project_to_play(conn, pid, req_slug="", desc=""):
