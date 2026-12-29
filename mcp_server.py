@@ -69,10 +69,41 @@ TOOLS = [
     },
     {
         "name": "aixing_get_project_intel",
-        "description": "获取指定项目的完整竞品采集情报（projectId 可省略，省略时自动使用当前活跃项目）。",
+        "description": "获取指定项目的完整竞品采集情报与专属分析档案（projectId 可省略，省略时自动使用当前活跃项目）。",
         "inputSchema": {
             "type": "object",
             "properties": {"projectId": {"type": "string", "description": "可选，留空自动读取当前活跃项目"}},
+            "required": [],
+        },
+    },
+    {
+        "name": "aixing_update_project_intel",
+        "description": "向当前游戏的【爆款专属分析档案】回写或追加深度拆解、真实流程蓝图、数值/变现发现与参考资料链接（Codex / 反重力调研或开发迭代中发现原版新细节时调用，持续沉淀档案）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "projectId": {"type": "string", "description": "可选，留空自动写入当前活跃项目"},
+                "mode": {"type": "string", "enum": ["append", "replace"], "description": "写入模式：append（默认，安全追加新发现）或 replace（用整理后的完整最新版覆盖）"},
+                "webBreakdown": {"type": "string", "description": "全网深度玩法与 4 段式系统拆解（Markdown）"},
+                "flowBlueprint": {"type": "string", "description": "实机录屏/前 5 分钟界面跳转与核心循环蓝图"},
+                "gameplayNotes": {"type": "string", "description": "手感、核心机制、关卡/数值补充笔记"},
+                "adPoints": {"type": "string", "description": "变现与广告卡点补充"},
+                "adHook": {"type": "string", "description": "买量前 5 秒吸量钩子"},
+                "sources": {
+                    "type": "array",
+                    "description": "新增参考资料/拆解文章/视频链接（自动去重入库）",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "url": {"type": "string"},
+                        },
+                        "required": ["url"],
+                    },
+                },
+                "summary": {"type": "string", "description": "本次完善档案的一句话摘要（写入更新记录）"},
+                "author": {"type": "string", "description": "写入来源，如 Antigravity / Codex"},
+            },
             "required": [],
         },
     },
@@ -234,6 +265,7 @@ def handle_tool_call(name, args, forced_pid=""):
                 "flowBlueprint": (p.get("uaPlan") or {}).get("flowBlueprint", ""),
                 "videoTranscript": (p.get("uaPlan") or {}).get("videoTranscript", ""),
                 "webGuideSources": (p.get("uaPlan") or {}).get("webGuideSources", []),
+                "dossierLogs": (p.get("uaPlan") or {}).get("dossierLogs", []),
                 "screenshots": [
                     {"filename": f["filename"], "url": "/" + f["rel_path"], "localPath": os.path.join(ROOT_DIR, f["rel_path"])}
                     for f in (p.get("files") or [])
@@ -243,6 +275,94 @@ def handle_tool_call(name, args, forced_pid=""):
             }
             log_trajectory(conn, name, pid, {"projectId": pid}, f"fetched intel for {p['name']}")
             return res
+
+        if name == "aixing_update_project_intel":
+            pid = _resolve_pid(conn, args, forced_pid)
+            row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到项目 {pid}")
+            mode = "replace" if str(args.get("mode") or "append").strip().lower() == "replace" else "append"
+            author = str(args.get("author") or "AI/MCP").strip()[:32]
+            summary = str(args.get("summary") or "").strip()[:160]
+            try:
+                ua = json.loads(row["ua_plan_json"] or "{}")
+            except Exception:
+                ua = {}
+
+            def _merge(old_val, new_val):
+                nv = str(new_val or "").strip()
+                if not nv:
+                    return old_val or ""
+                ov = str(old_val or "").strip()
+                if mode == "replace" or not ov:
+                    return nv
+                if nv in ov:
+                    return ov
+                stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+                return f"{ov}\n\n---\n\n> **[{stamp} · {author} 补充]**\n\n{nv}"
+
+            updated_fields = []
+            if args.get("webBreakdown"):
+                ua["webBreakdown"] = _merge(ua.get("webBreakdown"), args.get("webBreakdown"))
+                updated_fields.append("webBreakdown")
+            if args.get("flowBlueprint"):
+                ua["flowBlueprint"] = _merge(ua.get("flowBlueprint"), args.get("flowBlueprint"))
+                updated_fields.append("flowBlueprint")
+            if args.get("adHook"):
+                ua["adHook"] = _merge(ua.get("adHook"), args.get("adHook"))
+                updated_fields.append("adHook")
+
+            # 合并去重参考来源
+            srcs = list(ua.get("webGuideSources") or [])
+            seen_u = {s.get("url") for s in srcs if isinstance(s, dict)}
+            added_srcs = 0
+            for s in (args.get("sources") or []):
+                if not isinstance(s, dict):
+                    continue
+                u = str(s.get("url") or "").strip()
+                if u and u not in seen_u:
+                    srcs.append({"title": str(s.get("title") or u[:36]).strip(), "url": u})
+                    seen_u.add(u)
+                    added_srcs += 1
+            if added_srcs:
+                ua["webGuideSources"] = srcs
+                updated_fields.append(f"sources(+{added_srcs})")
+
+            new_notes = row["gameplay_notes"] or ""
+            if args.get("gameplayNotes"):
+                new_notes = _merge(new_notes, args.get("gameplayNotes"))
+                updated_fields.append("gameplayNotes")
+            new_ads = row["ad_points"] or ""
+            if args.get("adPoints"):
+                new_ads = _merge(new_ads, args.get("adPoints"))
+                updated_fields.append("adPoints")
+
+            logs = list(ua.get("dossierLogs") or [])
+            logs.insert(0, {
+                "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "author": author,
+                "mode": mode,
+                "fields": updated_fields,
+                "summary": summary or (f"补充了 {', '.join(updated_fields)}" if updated_fields else "更新档案"),
+            })
+            ua["dossierLogs"] = logs[:30]
+
+            conn.execute(
+                "UPDATE projects SET gameplay_notes=?, ad_points=?, ua_plan_json=?, updated_at=? WHERE project_id=?",
+                (new_notes, new_ads, json.dumps(ua, ensure_ascii=False), datetime.now().isoformat(), pid),
+            )
+            conn.commit()
+            log_trajectory(conn, name, pid, {"projectId": pid, "mode": mode, "fields": updated_fields}, summary or "updated intel dossier")
+            return {
+                "ok": True,
+                "projectId": pid,
+                "projectName": row["name"],
+                "mode": mode,
+                "updatedFields": updated_fields,
+                "dossierCount": len(ua["dossierLogs"]),
+                "sourcesCount": len(srcs),
+                "message": f"已将最新分析写入《{row['name']}》专属分析档案（累计完善 {len(ua['dossierLogs'])} 次）",
+            }
 
         if name == "aixing_get_sdk_rules":
             return {"rules": SDK_RULES_TEXT}

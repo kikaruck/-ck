@@ -618,13 +618,20 @@
       vCard.hidden = true;
     }
 
-    // 1.8 原版真实流程与全网玩法拆解蓝图
+    // 1.8 爆款专属分析档案（与反重力/Codex MCP 双向互通）
     const ua = p.uaPlan || {};
     const flowMd = [ua.webBreakdown, ua.flowBlueprint].filter(Boolean).join("\n\n---\n\n");
+    const logs = ua.dossierLogs || [];
     const flowCard = $("#p2FlowCard");
     if (flowCard) {
-      if (flowMd || ua.videoTranscript) {
+      if (flowMd || ua.videoTranscript || logs.length) {
         flowCard.hidden = false;
+        const badge = $("#p2DossierBadge");
+        if (badge) {
+          badge.textContent = logs.length
+            ? `（已沉淀完善 ${logs.length} 次 · 与反重力/Codex MCP 双向互通）`
+            : "（与反重力/Codex MCP 双向互通）";
+        }
         $("#p2FlowBody").innerHTML = flowMd
           ? renderMarkdown(flowMd)
           : `<div class="muted-sm">已提取视频解说字幕，点击右上角「重新抓取更新」可自动结合全网攻略生成 4 段式流程蓝图。</div>`;
@@ -632,6 +639,17 @@
         $("#p2FlowSources").innerHTML = srcs
           .map((s) => `<a class="p2-link-pill" href="${esc(s.url)}" target="_blank" rel="noopener">📄 ${esc((s.title || "").slice(0, 26))} ↗</a>`)
           .join("");
+        const lBox = $("#p2DossierLogsBox");
+        if (lBox) {
+          if (logs.length) {
+            lBox.hidden = false;
+            $("#p2DossierLogs").innerHTML = logs
+              .map((l) => `<div>• <b>${esc(l.at || "")}</b> [${esc(l.author || "AI")}] ${esc(l.summary || "")}</div>`)
+              .join("");
+          } else {
+            lBox.hidden = true;
+          }
+        }
         const tBox = $("#p2TranscriptBox");
         if (ua.videoTranscript) {
           tBox.hidden = false;
@@ -1690,6 +1708,29 @@
   }
   $("#p2CaptureGuides")?.addEventListener("click", runCaptureGuides);
   $("#p2ReCaptureGuides")?.addEventListener("click", runCaptureGuides);
+  $("#p2ExportDossier")?.addEventListener("click", () => {
+    const p = activeProject();
+    if (!p) return;
+    const ua = p.uaPlan || {};
+    const parts = [
+      `# 《${p.name}》爆款专属分析档案`,
+      `- 品类：${p.category} | 变现：${p.monetization} | 模式：${p.projectMode === "original" ? "原创" : "复刻"}`,
+      ua.webBreakdown ? `\n## 全网玩法与系统深度拆解\n\n${ua.webBreakdown}` : "",
+      ua.flowBlueprint ? `\n## 实机视频流程蓝图\n\n${ua.flowBlueprint}` : "",
+      p.gameplayNotes ? `\n## 制作人手感与采集笔记\n\n${p.gameplayNotes}` : "",
+      p.adPoints ? `\n## 变现与广告卡点\n\n${p.adPoints}` : "",
+      ua.adHook ? `\n## 买量前 5 秒吸量钩子\n\n${ua.adHook}` : "",
+      (ua.webGuideSources || []).length
+        ? `\n## 参考资料来源\n` + ua.webGuideSources.map((s) => `- [${s.title || s.url}](${s.url})`).join("\n")
+        : "",
+    ].filter(Boolean);
+    const blob = new Blob([parts.join("\n\n")], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${p.name}_爆款专属分析档案.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
 
   async function runCaptureVideoUrl(vidUrl) {
     const p = activeProject();
