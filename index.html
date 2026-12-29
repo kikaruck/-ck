@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=p3clean2" />
+  <link rel="stylesheet" href="styles.css?v=p3clean3" />
 </head>
 <body>
   <div class="shell">
@@ -28,15 +28,15 @@
 
       <div class="proj-panel" id="projPanel" hidden>
         <div class="proj-head">
-          <span>当前复刻项目</span>
+          <span>当前项目</span>
           <span id="projCount" class="mini-badge">0</span>
         </div>
-        <select id="projectSelect" class="proj-select"></select>
-        <div id="projMeta" class="proj-meta">请在第 1 页选品发起复刻</div>
-        <div class="proj-btns">
-          <button id="btnNewManualProj" class="side-btn">+ 手动建项</button>
-          <button id="btnDelProj" class="side-btn danger" title="删除当前项目" hidden>删除</button>
+        <div class="proj-select-row">
+          <select id="projectSelect" class="proj-select"></select>
+          <button id="btnNewManualProj" class="proj-icon-btn" title="新建项目（原创 / 复刻）">+</button>
+          <button id="btnDelProj" class="proj-icon-btn danger" title="删除当前项目" hidden>🗑</button>
         </div>
+        <div id="projMeta" class="proj-meta">可在第 1 页选品复刻，或点 + 新建原创项目</div>
       </div>
 
       <div class="side-foot">
@@ -469,6 +469,53 @@
     </div>
   </div>
 
+  <!-- 弹窗：新建项目（支持原创 / 榜外复刻） -->
+  <div id="newProjModal" class="modal" hidden>
+    <div class="modal-card" style="max-width:460px">
+      <button class="close" id="closeNewProjModal">×</button>
+      <h2 style="margin-bottom:12px">新建项目</h2>
+      <form id="newProjForm" class="form-grid">
+        <div class="full">
+          <div class="seg" id="newProjModeSeg" style="width:100%">
+            <button type="button" data-mode="original" class="active" style="flex:1">✨ 原创游戏（不复刻）</button>
+            <button type="button" data-mode="clone" style="flex:1">🎯 复刻游戏（榜外竞品）</button>
+          </div>
+        </div>
+        <label class="full">
+          <span id="newProjNameLabel">原创游戏名称</span>
+          <input id="newProjName" required placeholder="例如：猫咖大排档 / 深夜修车摊" />
+        </label>
+        <label>
+          <span>品类</span>
+          <select id="newProjCat">
+            <option value="模拟经营">模拟经营</option>
+            <option value="消除/合成">消除/合成</option>
+            <option value="益智解压">益智解压</option>
+            <option value="轻度休闲">轻度休闲</option>
+            <option value="放置/割草">放置/割草</option>
+            <option value="塔防/策略">塔防/策略</option>
+          </select>
+        </label>
+        <label>
+          <span>变现模式</span>
+          <select id="newProjMon">
+            <option value="IAA">IAA（广告变现）</option>
+            <option value="混变">混变（广告+内购）</option>
+            <option value="IAP">IAP（内购为主）</option>
+          </select>
+        </label>
+        <label class="full">
+          <span id="newProjIdeaLabel">一句话核心玩法 / 创意点子（选填）</span>
+          <textarea id="newProjIdea" rows="3" placeholder="例如：俯视卡通风，玩家扮演夜市老板，30秒内满足挑剔顾客订单，失败时差1步诱导看激励视频复活"></textarea>
+        </label>
+        <div class="full form-actions" style="margin-top:4px">
+          <button type="button" class="tool-btn" id="cancelNewProj">取消</button>
+          <button type="submit" class="primary-btn">创建并进入</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- 弹窗：系统设置（AI 模型 + 访问密码） -->
   <div id="aiModal" class="modal" hidden>
     <div class="modal-card">
@@ -494,7 +541,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=mcp5"></script>
+  <script src="app.js?v=mcp6"></script>
 </body>
 </html>
 

@@ -214,8 +214,15 @@ def handle_tool_call(name, args, forced_pid=""):
             if not row:
                 raise ValueError(f"未找到项目 {pid}")
             p = server.serialize_project(conn, row)
+            pmode = p.get("projectMode") or "clone"
             res = {
                 "projectId": p["projectId"],
+                "projectMode": pmode,
+                "modeHint": (
+                    "本项目为【原创游戏（不复刻）】，请按用户的原创玩法设定与上传的视觉参考图从 0 设计与制作，不要照搬竞品。"
+                    if pmode == "original"
+                    else "本项目为【竞品复刻】，请先看实机图并按 4 段式黄金拆解对照原版结构制作。"
+                ),
                 "name": p["name"],
                 "category": p["category"],
                 "monetization": p["monetization"],

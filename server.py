@@ -215,6 +215,8 @@ def init_db():
         pcols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
         if "mcp_token" not in pcols:
             conn.execute("ALTER TABLE projects ADD COLUMN mcp_token TEXT NOT NULL DEFAULT ''")
+        if "project_mode" not in pcols:
+            conn.execute("ALTER TABLE projects ADD COLUMN project_mode TEXT NOT NULL DEFAULT 'clone'")
         for r in conn.execute("SELECT project_id FROM projects WHERE mcp_token = '' OR mcp_token IS NULL").fetchall():
             conn.execute("UPDATE projects SET mcp_token = ? WHERE project_id = ?", (f"ax_{uuid.uuid4().hex[:20]}", r["project_id"]))
         bcols = {r["name"] for r in conn.execute("PRAGMA table_info(project_builds)").fetchall()}
@@ -1043,6 +1045,7 @@ def serialize_project(conn, row):
         "checklist": jload(row["checklist_json"], DEFAULT_UNITY_CHECKLIST),
         "publishLogs": jload(row["publish_logs_json"], []),
         "uaPlan": jload(row["ua_plan_json"], {}),
+        "projectMode": (row["project_mode"] if "project_mode" in row.keys() and row["project_mode"] else "clone"),
         "mcpToken": row["mcp_token"] if "mcp_token" in row.keys() else "",
         "files": files,
         "createdAt": row["created_at"],
@@ -2608,7 +2611,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/projects":
                     pid = f"p_{int(time.time() * 1000)}"
                     now = datetime.now().isoformat()
-                    name = str(body.get("name") or "未命名复刻项目").strip()
+                    mode = "original" if str(body.get("projectMode") or "").strip().lower() == "original" else "clone"
+                    name = str(body.get("name") or ("未命名原创项目" if mode == "original" else "未命名复刻项目")).strip()
                     hook = str(body.get("hook") or "")
                     ua_default = {
                         "cpi": 1.8, "ecpm": 45, "ipu": 8, "d1": 35, "d7": 12,
@@ -2622,16 +2626,16 @@ class AppHandler(SimpleHTTPRequestHandler):
                             project_id, game_id, name, category, monetization, clone_cycle, clone_grade,
                             stage_idx, status, reskin_theme, gameplay_notes, ad_points,
                             capture_links_json, ai_result_json, checklist_json, publish_logs_json,
-                            ua_plan_json, mcp_token, created_at, updated_at
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            ua_plan_json, mcp_token, project_mode, created_at, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             pid, str(body.get("gameId") or ""), name,
                             str(body.get("category") or "轻度休闲"),
                             str(body.get("monetization") or "IAA"),
                             str(body.get("cloneCycle") or "1-2周"),
-                            str(body.get("cloneGrade") or "A"),
-                            2, "体验采集", "",
+                            str(body.get("cloneGrade") or ("原" if mode == "original" else "A")),
+                            2, "原创立项" if mode == "original" else "体验采集", "",
                             str(body.get("gameplayNotes") or hook),
                             "激励视频：复活 / 撤回 / 翻倍奖励 / 解锁槽位",
                             json.dumps(body.get("captureLinks") or [], ensure_ascii=False),
@@ -2640,6 +2644,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                             json.dumps([], ensure_ascii=False),
                             json.dumps(ua_default, ensure_ascii=False),
                             f"ax_{uuid.uuid4().hex[:20]}",
+                            mode,
                             now, now,
                         ),
                     )

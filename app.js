@@ -84,8 +84,8 @@
     if (kp) kp.textContent = state.projects.length;
     const sel = $("#projectSelect");
     if (!state.projects.length) {
-      sel.innerHTML = `<option value="">暂无复刻项目</option>`;
-      $("#projMeta").textContent = "请在第 1 页挑一款爆款点击「发起复刻」";
+      sel.innerHTML = `<option value="">暂无项目</option>`;
+      $("#projMeta").textContent = "可在第 1 页选品复刻，或点 + 新建原创项目";
       $("#btnDelProj").hidden = true;
       return;
     }
@@ -94,11 +94,15 @@
       localStorage.setItem("dy_active_proj", state.activeProjectId);
     }
     sel.innerHTML = state.projects
-      .map((p) => `<option value="${esc(p.projectId)}">${esc(p.name)} (${esc(p.cloneCycle)})</option>`)
+      .map((p) => {
+        const tag = p.projectMode === "original" ? "[原创] " : "[复刻] ";
+        return `<option value="${esc(p.projectId)}">${tag}${esc(p.name)}</option>`;
+      })
       .join("");
     sel.value = state.activeProjectId;
     const p = activeProject();
-    $("#projMeta").textContent = `${p.category} · ${p.monetization} · ${p.cloneGrade}级推荐 · 当前第 ${p.stageIdx} 步`;
+    const modeLabel = p.projectMode === "original" ? "原创" : `复刻·${p.cloneGrade}级`;
+    $("#projMeta").textContent = `${modeLabel} · ${p.category} · ${p.monetization} · 第 ${p.stageIdx} 步`;
     $("#btnDelProj").hidden = false;
   }
 
@@ -1235,15 +1239,63 @@
     renderActiveStage();
   });
 
-  $("#btnNewManualProj").addEventListener("click", async () => {
-    const name = prompt("输入要复刻的目标游戏名称（如：抓大鹅）：");
-    if (!name || !name.trim()) return;
-    await startCloneFromGame({ id: "manual_" + Date.now(), name: name.trim(), category: "轻度休闲", monetization: "IAA", cloneCycle: "1-2周", cloneGrade: "A", hook: "" });
+  let newProjMode = "original";
+  function syncNewProjModalLabels() {
+    const isOrig = newProjMode === "original";
+    $("#newProjNameLabel").textContent = isOrig ? "原创游戏名称" : "要复刻的目标游戏名称";
+    $("#newProjName").placeholder = isOrig ? "例如：猫咖大排档 / 深夜修车摊" : "例如：抓大鹅 / 羊了个羊";
+    $("#newProjIdeaLabel").textContent = isOrig ? "一句话核心玩法 / 创意点子（选填）" : "复刻备注 / 核心卖点（选填）";
+    $("#newProjModeSeg").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.mode === newProjMode));
+  }
+  $("#newProjModeSeg").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    newProjMode = b.dataset.mode;
+    syncNewProjModalLabels();
+  });
+  $("#btnNewManualProj").addEventListener("click", () => {
+    newProjMode = "original";
+    $("#newProjName").value = "";
+    $("#newProjIdea").value = "";
+    syncNewProjModalLabels();
+    $("#newProjModal").hidden = false;
+    setTimeout(() => $("#newProjName").focus(), 30);
+  });
+  $("#closeNewProjModal").addEventListener("click", () => ($("#newProjModal").hidden = true));
+  $("#cancelNewProj").addEventListener("click", () => ($("#newProjModal").hidden = true));
+  $("#newProjForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#newProjName").value.trim();
+    if (!name) return;
+    const category = $("#newProjCat").value;
+    const monetization = $("#newProjMon").value;
+    const idea = $("#newProjIdea").value.trim();
+    $("#newProjModal").hidden = true;
+    if (newProjMode === "original") {
+      const res = await DataSource.createProject({
+        projectMode: "original",
+        gameId: "orig_" + Date.now(),
+        name,
+        category,
+        monetization,
+        cloneCycle: "1-2周",
+        cloneGrade: "原",
+        hook: idea,
+        gameplayNotes: idea ? `【原创设定】\n${idea}` : "【原创项目】待补充核心玩法与视觉设定",
+        captureLinks: [],
+      });
+      if (res && res.project) {
+        await refreshProjects(res.project.projectId);
+        gotoPage(2);
+      }
+    } else {
+      await startCloneFromGame({ id: "manual_" + Date.now(), name, category, monetization, cloneCycle: "1-2周", cloneGrade: "A", hook: idea });
+    }
   });
 
   $("#btnDelProj").addEventListener("click", async () => {
     const p = activeProject();
-    if (!p || !confirm(`确定删除复刻项目「${p.name}」？`)) return;
+    if (!p || !confirm(`确定删除项目「${p.name}」？`)) return;
     await DataSource.deleteProject(p.projectId);
     state.activeProjectId = "";
     await refreshProjects();

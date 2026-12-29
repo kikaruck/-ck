@@ -87,12 +87,20 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
 .proj-panel[hidden] { display: none; }
 .proj-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
 .mini-badge { background: var(--card); color: var(--text); padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+.proj-select-row { display: flex; align-items: center; gap: 6px; }
 .proj-select {
-  width: 100%; background: var(--card); border: 1px solid var(--line); color: var(--text);
-  border-radius: 8px; padding: 8px 10px; font-size: 14px; outline: none;
+  flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); color: var(--text);
+  border-radius: 8px; padding: 7px 9px; font-size: 13px; outline: none;
 }
+.proj-icon-btn {
+  width: 32px; height: 32px; flex: 0 0 32px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  font-size: 15px; font-weight: 700; color: var(--text); transition: border-color .12s, color .12s;
+}
+.proj-icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+.proj-icon-btn.danger { font-size: 13px; color: var(--muted); }
+.proj-icon-btn.danger:hover { border-color: var(--danger); color: var(--danger); }
 .proj-meta { font-size: 12px; color: var(--muted); line-height: 1.45; }
-.proj-btns { display: flex; gap: 6px; }
 .side-foot { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
 .proj-panel:not([hidden]) + .side-foot { margin-top: 0; }
 .side-btn {
