@@ -1676,14 +1676,20 @@ def set_active_project_id(pid):
         pass
 
 
+def strip_large_base64(text):
+    """清理大体积内嵌 Base64 图片字符串，保证训练样本与差异备份干净轻量。"""
+    return re.sub(r"data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{500,}", "[ASSET_IMAGE_URL]", str(text or ""))
+
+
 def save_project_build(conn, pid, html_code, note="", user_prompt="", prev_html=""):
     row = conn.execute("SELECT MAX(version) FROM project_builds WHERE project_id = ?", (pid,)).fetchone()
     ver = int((row[0] if row and row[0] else 0)) + 1
     bid = f"b_{uuid.uuid4().hex[:10]}"
     now = datetime.now().isoformat()
+    clean_prev = strip_large_base64(prev_html)[:60000] if prev_html else ""
     conn.execute(
         "INSERT INTO project_builds (build_id, project_id, version, note, html_code, user_prompt, prev_html, created_at) VALUES (?,?,?,?,?,?,?,?)",
-        (bid, pid, ver, str(note or f"第 {ver} 版构建")[:120], html_code, str(user_prompt or "")[:2000], str(prev_html or ""), now),
+        (bid, pid, ver, str(note or f"第 {ver} 版构建")[:120], html_code, str(user_prompt or "")[:2000], clean_prev, now),
     )
     conn.commit()
     return {"buildId": bid, "version": ver, "note": str(note or f"第 {ver} 版构建")[:120], "createdAt": now}
@@ -2298,12 +2304,12 @@ class AppHandler(SimpleHTTPRequestHandler):
                         req_txt = (r["user_prompt"] or r["note"] or "优化小游戏版本").strip()
                         u_msg = f"项目：《{r['name'] or r['project_id']}》（{r['category'] or '轻度休闲'}）\n用户需求：{req_txt}"
                         if r["prev_html"]:
-                            u_msg += f"\n\n【修改前代码】\n{r['prev_html'][:14000]}"
+                            u_msg += f"\n\n【修改前代码】\n{strip_large_base64(r['prev_html'])[:14000]}"
                         sample = {
                             "messages": [
                                 {"role": "system", "content": "你是艾星游科专属轻度小游戏主程，严格遵循玩家心理学卡点、地域排行社交、战绩传播与 aixing_sdk.js 规范，输出完整可运行单文件 HTML5 游戏。"},
                                 {"role": "user", "content": u_msg},
-                                {"role": "assistant", "content": r["html_code"]},
+                                {"role": "assistant", "content": strip_large_base64(r["html_code"])},
                             ]
                         }
                         lines.append(json.dumps(sample, ensure_ascii=False))

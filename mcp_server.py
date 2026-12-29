@@ -51,9 +51,9 @@ SDK_RULES_TEXT = """# 艾星游科 H5 小游戏开发与爆款铁律（aixing_sd
   - `await window.Aixing?.submitScore(score, region, playerName, passed)`
   - `const lb = await window.Aixing?.getLeaderboard()`
 
-## 3. 画面与体验要求
-- 适配 372x680 手机竖屏全屏，触控灵敏，包含 5 界面闭环（主页大厅 → 局内多关 → 失败复活 → 双倍结算 → 皮肤/装扮商店）；
-- 音效、震动、粒子与视觉风格由 Codex / 反重力 按题材自由发挥做到最佳。
+## 3. 画面、素材存储与体验要求
+- **严禁将图片/音频以 Base64 大字符串直接内嵌进 HTML！** 所有生成的插画、图标、家具与背景图必须调用 `aixing_upload_asset` 存成独立文件，HTML 里只引用返回的 `/data/uploads/...` 短路径（保持 HTML 体积轻量、加载快、且沉淀为纯净代码训练数据）；
+- 适配 372x680 手机竖屏全屏，触控灵敏，包含完整多界面闭环；音效、震动、粒子与视觉风格按题材做到最佳。
 """
 
 TOOLS = [
