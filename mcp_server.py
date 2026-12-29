@@ -87,13 +87,14 @@ TOOLS = [
     },
     {
         "name": "aixing_push_build",
-        "description": "将编写好的单文件 HTML5 可玩游戏推送到艾星项目（projectId 可省略，默认当前活跃项目；立即在第 3 页手机框实时预览并记录开发轨迹）。",
+        "description": "将编写好的单文件 HTML5 可玩游戏推送到艾星项目（projectId 可省略，默认当前活跃项目；自动留档版本快照与训练样本）。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "projectId": {"type": "string", "description": "可选，留空默认当前活跃项目"},
                 "htmlCode": {"type": "string", "description": "完整的 <!DOCTYPE html>...</html> 游戏代码"},
                 "changeNote": {"type": "string", "description": "本次修改/迭代摘要"},
+                "userPrompt": {"type": "string", "description": "用户本轮提出的原始修改需求/吐槽（用于沉淀未来专属小模型训练样本）"},
             },
             "required": ["htmlCode"],
         },
@@ -249,6 +250,7 @@ def handle_tool_call(name, args, forced_pid=""):
             pid = _resolve_pid(conn, args, forced_pid)
             html_code = str(args.get("htmlCode") or "")
             change_note = str(args.get("changeNote") or "")
+            user_prompt = str(args.get("userPrompt") or "")
             if len(html_code.strip()) < 50:
                 raise ValueError("htmlCode 内容过短，请传入完整可运行的 HTML5 游戏代码")
             row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
@@ -256,14 +258,15 @@ def handle_tool_call(name, args, forced_pid=""):
                 raise ValueError(f"未找到项目 {pid}")
             p = server.serialize_project(conn, row)
             ai_res = dict(p.get("aiResult") or {})
+            prev_html = str(ai_res.get("demo") or "")
             ai_res["demo"] = html_code
             conn.execute(
                 "UPDATE projects SET ai_result_json = ?, stage_idx = MAX(stage_idx, 3), updated_at = ? WHERE project_id = ?",
                 (json.dumps(ai_res, ensure_ascii=False), datetime.now().isoformat(), pid),
             )
             conn.commit()
-            bld = server.save_project_build(conn, pid, html_code, change_note)
-            log_trajectory(conn, name, pid, {"changeNote": change_note, "version": bld["version"], "codeLen": len(html_code)}, f"pushed v{bld['version']}")
+            bld = server.save_project_build(conn, pid, html_code, change_note, user_prompt=user_prompt, prev_html=prev_html)
+            log_trajectory(conn, name, pid, {"changeNote": change_note, "userPrompt": user_prompt[:300], "version": bld["version"], "codeLen": len(html_code)}, f"pushed v{bld['version']}")
             return {"ok": True, "projectId": pid, "version": bld["version"], "buildId": bld["buildId"], "codeLength": len(html_code), "message": f"已保存为 v{bld['version']} 并推送到艾星第 3 页实时预览"}
 
         if name == "aixing_publish_play":

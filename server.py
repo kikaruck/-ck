@@ -215,6 +215,11 @@ def init_db():
             conn.execute("ALTER TABLE projects ADD COLUMN mcp_token TEXT NOT NULL DEFAULT ''")
         for r in conn.execute("SELECT project_id FROM projects WHERE mcp_token = '' OR mcp_token IS NULL").fetchall():
             conn.execute("UPDATE projects SET mcp_token = ? WHERE project_id = ?", (f"ax_{uuid.uuid4().hex[:20]}", r["project_id"]))
+        bcols = {r["name"] for r in conn.execute("PRAGMA table_info(project_builds)").fetchall()}
+        if "user_prompt" not in bcols:
+            conn.execute("ALTER TABLE project_builds ADD COLUMN user_prompt TEXT NOT NULL DEFAULT ''")
+        if "prev_html" not in bcols:
+            conn.execute("ALTER TABLE project_builds ADD COLUMN prev_html TEXT NOT NULL DEFAULT ''")
 
 
 def list_dates(conn):
@@ -1671,14 +1676,14 @@ def set_active_project_id(pid):
         pass
 
 
-def save_project_build(conn, pid, html_code, note=""):
+def save_project_build(conn, pid, html_code, note="", user_prompt="", prev_html=""):
     row = conn.execute("SELECT MAX(version) FROM project_builds WHERE project_id = ?", (pid,)).fetchone()
     ver = int((row[0] if row and row[0] else 0)) + 1
     bid = f"b_{uuid.uuid4().hex[:10]}"
     now = datetime.now().isoformat()
     conn.execute(
-        "INSERT INTO project_builds (build_id, project_id, version, note, html_code, created_at) VALUES (?,?,?,?,?,?)",
-        (bid, pid, ver, str(note or f"第 {ver} 版构建")[:120], html_code, now),
+        "INSERT INTO project_builds (build_id, project_id, version, note, html_code, user_prompt, prev_html, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (bid, pid, ver, str(note or f"第 {ver} 版构建")[:120], html_code, str(user_prompt or "")[:2000], str(prev_html or ""), now),
     )
     conn.commit()
     return {"buildId": bid, "version": ver, "note": str(note or f"第 {ver} 版构建")[:120], "createdAt": now}
@@ -2216,6 +2221,38 @@ class AppHandler(SimpleHTTPRequestHandler):
                     if host not in ("127.0.0.1", "localhost"):
                         return self.send_json({"ok": True, "isCloud": True, "clients": []})
                     return self.send_json(detect_local_mcp_clients())
+
+                if parsed.path == "/api/dataset/export.jsonl":
+                    rows = conn.execute(
+                        """
+                        SELECT b.project_id, p.name, p.category, b.version, b.note, b.user_prompt, b.prev_html, b.html_code
+                        FROM project_builds b LEFT JOIN projects p ON p.project_id = b.project_id
+                        WHERE LENGTH(b.html_code) > 100
+                        ORDER BY b.created_at ASC
+                        """
+                    ).fetchall()
+                    lines = []
+                    for r in rows:
+                        req_txt = (r["user_prompt"] or r["note"] or "优化小游戏版本").strip()
+                        u_msg = f"项目：《{r['name'] or r['project_id']}》（{r['category'] or '轻度休闲'}）\n用户需求：{req_txt}"
+                        if r["prev_html"]:
+                            u_msg += f"\n\n【修改前代码】\n{r['prev_html'][:14000]}"
+                        sample = {
+                            "messages": [
+                                {"role": "system", "content": "你是艾星游科专属轻度小游戏主程，严格遵循玩家心理学卡点、地域排行社交、战绩传播与 aixing_sdk.js 规范，输出完整可运行单文件 HTML5 游戏。"},
+                                {"role": "user", "content": u_msg},
+                                {"role": "assistant", "content": r["html_code"]},
+                            ]
+                        }
+                        lines.append(json.dumps(sample, ensure_ascii=False))
+                    body_bytes = ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="aixing_train.jsonl"')
+                    self.send_header("Content-Length", str(len(body_bytes)))
+                    self.end_headers()
+                    self.wfile.write(body_bytes)
+                    return
 
                 m_blds = re.match(r"^/api/projects/([^/]+)/builds$", parsed.path)
                 if m_blds:
