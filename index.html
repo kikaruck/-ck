@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=p3demo1" />
+  <link rel="stylesheet" href="styles.css?v=p1slim1" />
 </head>
 <body>
   <div class="shell">
@@ -60,25 +60,22 @@
           <div class="head-actions">
             <span id="mockBadge" class="badge" hidden>示例</span>
             <span id="realBadge" class="badge real" hidden>实时</span>
-            <select id="snapshotSelect" class="snap-select" hidden></select>
-            <button id="btnSyncLive" class="primary-btn">同步榜单</button>
-            <button id="btnAiEval" class="tool-btn accent-btn" title="用 AI 批量归类并做 Unity 复刻评估（结果永久缓存）">AI 评估</button>
-            <button id="openSyncHelper" class="tool-btn">粘贴</button>
-            <button id="openAddGame" class="tool-btn">录入</button>
-            <button id="downloadTpl" class="tool-btn">模板</button>
-            <label class="tool-btn">导入CSV<input id="importCsv" type="file" accept=".csv" hidden /></label>
-            <button id="exportCsv" class="tool-btn">导出</button>
             <button id="refresh" class="icon-btn" title="刷新">⟳</button>
+            <details class="more-menu" id="p1MoreMenu">
+              <summary class="tool-btn">⋯ 更多</summary>
+              <div class="more-pop">
+                <select id="snapshotSelect" class="snap-select" hidden></select>
+                <button id="btnSyncLive" class="tool-btn">手动同步榜单</button>
+                <button id="btnAiEval" class="tool-btn">AI 批量评估</button>
+                <button id="openSyncHelper" class="tool-btn">粘贴导入</button>
+                <button id="openAddGame" class="tool-btn">手动录入</button>
+                <button id="downloadTpl" class="tool-btn">下载模板</button>
+                <label class="tool-btn" style="cursor:pointer;text-align:center">导入 CSV<input id="importCsv" type="file" accept=".csv" hidden /></label>
+                <button id="exportCsv" class="tool-btn">导出 CSV</button>
+              </div>
+            </details>
           </div>
         </header>
-
-        <section class="kpi-bar">
-          <div class="kpi clickable" id="kpiTotalCard"><span class="kpi-label">在榜游戏</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="new"><span class="kpi-label">新品 / 新进榜</span><b id="kpiNew">-</b><small id="kpiNewSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="rising" id="kpiRisingCard"><span class="kpi-label" id="kpiRisingLabel">飙升</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub"></small></div>
-          <div class="kpi clickable" data-signal="cross"><span class="kpi-label">跨平台验证</span><b id="kpiCross">-</b></div>
-          <div class="kpi clickable" data-signal="money"><span class="kpi-label">量收双优</span><b id="kpiMoney">-</b></div>
-        </section>
 
         <section class="controls">
           <div class="tabs" id="typeTabs">
@@ -95,14 +92,23 @@
           </div>
         </section>
 
+        <section class="kpi-strip">
+          <button type="button" class="kpi clickable" id="kpiTotalCard"><span class="kpi-label">在榜</span><b id="kpiTotal">-</b><small id="kpiTotalSub" class="kpi-sub"></small></button>
+          <button type="button" class="kpi clickable" data-signal="new"><span class="kpi-label">新品/新进</span><b id="kpiNew">-</b><small id="kpiNewSub" class="kpi-sub" hidden></small></button>
+          <button type="button" class="kpi clickable" data-signal="rising" id="kpiRisingCard"><span class="kpi-label" id="kpiRisingLabel">飙升</span><b id="kpiRising">-</b><small id="kpiRisingSub" class="kpi-sub" hidden></small></button>
+          <button type="button" class="kpi clickable" data-signal="cross"><span class="kpi-label">跨平台</span><b id="kpiCross">-</b></button>
+          <button type="button" class="kpi clickable" data-signal="money"><span class="kpi-label">量收双优</span><b id="kpiMoney">-</b></button>
+        </section>
+
         <section id="oppBar" class="opp-bar"></section>
 
         <section id="dashView" class="dash-grid" hidden></section>
 
-        <section id="sectorBoard" class="sector-board"></section>
+        <section id="sectorBoard" class="sector-board" hidden></section>
 
-        <section class="filter-bar">
-          <input id="search" type="search" placeholder="搜索游戏、厂商、玩法" />
+        <section class="filter-bar slim-filter">
+          <input id="search" type="search" placeholder="搜索游戏名、厂商、玩法..." />
+          <button type="button" id="btnOnlyLight" class="tool-btn">只看轻度可复刻 (1-2周)</button>
           <select id="signalFilter">
             <option value="">全部信号</option>
             <option value="new">新品 / 新进榜</option>
@@ -112,31 +118,15 @@
             <option value="money">量收双优</option>
             <option value="light">轻度可复刻</option>
           </select>
-          <select id="cloneCycle">
-            <option value="">全部周期</option>
-            <option value="1-2周">1-2周</option>
-            <option value="1-2月">1-2月</option>
-            <option value="重度不建议">重度</option>
-            <option value="待评估">待评估</option>
-          </select>
-          <select id="cloneGrade">
-            <option value="">全部评级</option>
-            <option value="S">S级</option>
-            <option value="A">A级</option>
-            <option value="B">B级</option>
-          </select>
-          <select id="monetization">
-            <option value="">全部变现</option>
-            <option value="IAA">IAA</option>
-            <option value="混变">混变</option>
-            <option value="IAP">IAP</option>
-          </select>
           <select id="sortBy">
             <option value="rank">默认排行</option>
             <option value="change">按上涨</option>
             <option value="cross">按跨平台</option>
             <option value="daysOnChart">按在榜天数</option>
           </select>
+          <select id="cloneCycle" hidden><option value="">全部周期</option><option value="1-2周">1-2周</option></select>
+          <select id="cloneGrade" hidden><option value="">全部评级</option><option value="S">S级</option><option value="A">A级</option></select>
+          <select id="monetization" hidden><option value="">全部变现</option></select>
         </section>
 
         <section id="creativeWall" class="creative-wall" hidden></section>
@@ -531,7 +521,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=p3demo1"></script>
+  <script src="app.js?v=p1slim1"></script>
 </body>
 </html>
 

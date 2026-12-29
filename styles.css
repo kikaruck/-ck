@@ -499,6 +499,41 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
   .p3-demo-stage { grid-template-columns: 1fr; }
   .p3-phone-frame { margin: 0 auto; max-width: 100%; }
 }
+.more-menu { position: relative; }
+.more-menu summary { list-style: none; cursor: pointer; }
+.more-menu summary::-webkit-details-marker { display: none; }
+.more-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  width: 196px; padding: 10px; border-radius: 12px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,.35);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.more-pop .tool-btn, .more-pop .snap-select { width: 100%; text-align: left; }
+
+/* 极简单行状态条替代 5 张大数字卡片 */
+.kpi-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-bottom: 16px;
+}
+.kpi-strip .kpi {
+  display: inline-flex; align-items: baseline; gap: 7px;
+  padding: 7px 14px; border-radius: 999px; background: var(--card);
+  border: 1px solid var(--line); box-shadow: none; flex-direction: row;
+}
+.kpi-strip .kpi .kpi-label { font-size: 13px; color: var(--muted); }
+.kpi-strip .kpi b { font-size: 16px; font-weight: 700; color: var(--text); }
+.kpi-strip .kpi .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 0; }
+.kpi-strip .kpi.active { border-color: var(--accent); background: var(--accent-soft); }
+.kpi-strip .kpi.active b, .kpi-strip .kpi.active .kpi-label { color: var(--accent); }
+.slim-filter { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.slim-filter input[type="search"] { flex: 1; min-width: 220px; }
+.slim-filter .tool-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.p1-cat-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
+  background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent);
+  font-size: 13px; font-weight: 600; margin-bottom: 10px;
+}
+
 .ai-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .ai-tabs button {
   background: var(--card); border: 1px solid var(--line); padding: 9px 14px; border-radius: 8px;

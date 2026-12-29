@@ -259,64 +259,24 @@
       })
       .join("");
 
-    // 2. Unity 复刻可行性环形图 (S / A / B / C)
-    const gCnt = { S: 0, A: 0, B: 0, C: 0 };
-    all.forEach((g) => { const k = (g.cloneGrade || "B").toUpperCase(); gCnt[k] = (gCnt[k] || 0) + 1; });
-    const segs = [
-      { key: "S", label: "S级 · 1-2周轻度", val: gCnt.S, color: "#3b82f6" },
-      { key: "A", label: "A级 · 1-2月中度", val: gCnt.A, color: "#22c55e" },
-      { key: "B", label: "B级 · 观望/待评", val: gCnt.B, color: "#f59e0b" },
-      { key: "C", label: "C级 · 大厂重度", val: gCnt.C, color: "#64748b" },
-    ];
-    const r = 56, circ = 2 * Math.PI * r;
-    let acc = 0;
-    const arcs = segs
-      .filter((s) => s.val > 0)
-      .map((s) => {
-        const len = (s.val / all.length) * circ;
-        const el = `<circle cx="78" cy="78" r="${r}" fill="none" stroke="${s.color}" stroke-width="18" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-acc).toFixed(1)}" transform="rotate(-90 78 78)"/>`;
-        acc += len;
-        return el;
-      })
-      .join("");
-    const doablePct = Math.round(((gCnt.S + gCnt.A) / all.length) * 100);
-    const legendHtml = segs
-      .map((s) => `<div class="dl-row"><span class="dl-left"><i class="dl-dot" style="background:${s.color}"></i>${s.label}</span><b>${s.val} 款 (${Math.round((s.val / all.length) * 100)}%)</b></div>`)
-      .join("");
-
-    // 3. 变现生态分布
-    const monMap = {};
-    all.forEach((g) => {
-      const k = (g.monetSignal && g.monetSignal.label && g.monetSignal.label !== "—") ? g.monetSignal.label : (g.monetization || "其他");
-      monMap[k] = (monMap[k] || 0) + 1;
-    });
-    const mons = Object.entries(monMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
-    const maxMon = mons[0]?.[1] || 1;
-    const monHtml = mons
-      .map(([name, cnt], idx) => {
-        const w = Math.max(6, Math.round((cnt / maxMon) * 100));
-        const cls = idx === 0 ? "ok" : idx === 1 ? "" : idx === 2 ? "warn" : "muted";
-        return `<div class="hbar-row">
-          <span class="hbar-name">${esc(name)}</span>
-          <div class="hbar-track"><div class="hbar-fill ${cls}" style="width:${w}%"></div></div>
-          <span class="hbar-val">${cnt} 款</span>
-        </div>`;
-      })
-      .join("");
-
-    // 4. 高价值跨端 / 搬运标的 Top 5
-    const topCross = [...all]
+    // 2. 1~2 周轻度可复刻 Top 5（优先 S/A 级轻度可复刻）
+    const topLight = [...all]
       .filter((g) => g.cloneGrade !== "C")
-      .sort((a, b) => ((b.arbitrage ? 2 : 0) + (b.cross || []).length) - ((a.arbitrage ? 2 : 0) + (a.cross || []).length) || a.rank - b.rank)
+      .sort((a, b) => {
+        const score = (x) => (x.cloneCycle === "1-2周" ? 4 : 0) + (x.cloneGrade === "S" ? 3 : x.cloneGrade === "A" ? 2 : 0) + (x.arbitrage ? 1 : 0);
+        return score(b) - score(a) || a.rank - b.rank;
+      })
       .slice(0, 5);
-    const crossHtml = topCross
+    const lightHtml = topLight
       .map((g) => {
-        const badge = g.arbitrage ? `<span class="badge-new">${esc(g.arbitrage)}</span>` : `<span class="cross-chip">跨 ${(g.cross || []).length} 端</span>`;
+        const badge = g.arbitrage
+          ? `<span class="badge-new">${esc(g.arbitrage)}</span>`
+          : `<span class="cross-chip">${esc(g.cloneGrade)}级 · ${esc(g.cloneCycle)}</span>`;
         return `<div class="matrix-item" data-detail-id="${esc(g.id)}">
           ${iconHtml(g.name, g.iconUrl, g.type === "steam")}
           <div class="matrix-info">
             <b>#${g.rank} ${esc(g.name)}</b>
-            <small>${esc(g.category)} · ${esc(g.cloneGrade)}级 (${esc(g.cloneCycle)})</small>
+            <small>${esc(g.category)} · ${esc(g.monetization || "IAA")}</small>
           </div>
           ${badge}
         </div>`;
@@ -325,28 +285,12 @@
 
     box.innerHTML = `
       <div class="dash-card">
-        <h3>玩法赛道分布 <span>点击赛道跳转筛选</span></h3>
+        <h3>热门玩法赛道 <span>点赛道直接看列表</span></h3>
         <div class="hbar-list">${catHtml}</div>
       </div>
       <div class="dash-card">
-        <h3>Unity 复刻可行性分布 <span>共 ${all.length} 款</span></h3>
-        <div class="donut-wrap">
-          <svg class="donut-svg" viewBox="0 0 156 156">
-            <circle cx="78" cy="78" r="${r}" fill="none" stroke="var(--card2)" stroke-width="18"/>
-            ${arcs}
-            <text x="78" y="74" text-anchor="middle" font-size="22" font-weight="700" fill="var(--text)">${doablePct}%</text>
-            <text x="78" y="94" text-anchor="middle" font-size="11" fill="var(--muted)">S/A 可复刻</text>
-          </svg>
-          <div class="donut-legend">${legendHtml}</div>
-        </div>
-      </div>
-      <div class="dash-card">
-        <h3>变现结构分布 <span>基于人气/畅销对照</span></h3>
-        <div class="hbar-list">${monHtml}</div>
-      </div>
-      <div class="dash-card">
-        <h3>高潜力搬运 / 跨端验证 Top 5 <span>点击看30天趋势</span></h3>
-        <div class="matrix-list">${crossHtml}</div>
+        <h3>轻度可复刻 Top 5 <span>点击看趋势或直接复刻</span></h3>
+        <div class="matrix-list">${lightHtml}</div>
       </div>`;
   }
 
@@ -358,9 +302,18 @@
 
     const isDash = state.viewMode === "dashboard";
     $("#dashView").hidden = !isDash;
-    $("#sectorBoard").hidden = isDash;
+    // 列表页不再展示占半屏的赛道胶囊墙；仅在选中特定赛道时显示精简清除胶囊
+    const sb = $("#sectorBoard");
+    if (!isDash && state.category) {
+      sb.hidden = false;
+      sb.innerHTML = `<button type="button" class="p1-cat-pill" data-sector="${esc(state.category)}">当前赛道：${esc(state.category)} ×</button>`;
+    } else {
+      sb.hidden = true;
+    }
     document.querySelector(".filter-bar").hidden = isDash;
     $("#listWrap").hidden = isDash;
+    const lightBtn = $("#btnOnlyLight");
+    if (lightBtn) lightBtn.classList.toggle("active", state.cloneCycle === "1-2周");
     if (isDash) {
       renderDashboard(all);
     }
@@ -387,7 +340,6 @@
     $("#kpiCross").textContent = all.filter((g) => matchSignal(g, "cross")).length;
     $("#kpiMoney").textContent = all.filter((g) => matchSignal(g, "money")).length;
     document.querySelectorAll(".kpi[data-signal]").forEach((k) => k.classList.toggle("active", k.dataset.signal === state.signal));
-    renderSectors(all);
 
     if (state.type === "creatives") {
       $("#listWrap").hidden = true;
@@ -1188,6 +1140,15 @@
     loadRankings();
   });
   $("#search").addEventListener("input", (e) => { state.keyword = e.target.value; renderPage1(); });
+  $("#btnOnlyLight")?.addEventListener("click", () => {
+    state.cloneCycle = state.cloneCycle === "1-2周" ? "" : "1-2周";
+    $("#cloneCycle").value = state.cloneCycle;
+    renderPage1();
+  });
+  document.addEventListener("click", (e) => {
+    const m = $("#p1MoreMenu");
+    if (m && m.open && !m.contains(e.target)) m.open = false;
+  });
   $("#cloneCycle").addEventListener("change", (e) => { state.cloneCycle = e.target.value; renderPage1(); });
   $("#cloneGrade").addEventListener("change", (e) => { state.cloneGrade = e.target.value; renderPage1(); });
   $("#signalFilter").addEventListener("change", (e) => { state.signal = e.target.value; renderPage1(); });
