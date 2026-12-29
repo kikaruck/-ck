@@ -424,6 +424,7 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
   display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--line);
 }
+.p3-toolbar[hidden] { display: none !important; }
 .p3-code-bar {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   padding: 12px 14px; margin-bottom: 18px; border-radius: 10px;
