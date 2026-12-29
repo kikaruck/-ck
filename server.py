@@ -154,6 +154,46 @@ def init_db():
                 password TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS published_games (
+                slug TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                html_code TEXT NOT NULL,
+                published_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS play_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL,
+                session_id TEXT NOT NULL DEFAULT '',
+                event TEXT NOT NULL,
+                data_json TEXT NOT NULL DEFAULT '{}',
+                duration_sec INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_play_events_slug ON play_events(slug, created_at);
+            CREATE TABLE IF NOT EXISTS play_scores (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL,
+                player_name TEXT NOT NULL DEFAULT '匿名玩家',
+                region TEXT NOT NULL DEFAULT '全国',
+                score INTEGER NOT NULL DEFAULT 0,
+                passed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_play_scores_slug ON play_scores(slug, score DESC);
+            CREATE TABLE IF NOT EXISTS mcp_trajectories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client TEXT NOT NULL DEFAULT 'mcp',
+                tool_name TEXT NOT NULL,
+                project_id TEXT NOT NULL DEFAULT '',
+                args_json TEXT NOT NULL DEFAULT '{}',
+                result_summary TEXT NOT NULL DEFAULT '',
+                ok INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
             """
         )
         # 兼容旧库自动补列
@@ -1590,6 +1630,191 @@ def run_auto_ai_eval(max_batches=12):
     return total_eval
 
 
+def make_game_slug(name, pid=""):
+    ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", (name or "").lower()).strip("-")
+    if len(ascii_part) >= 3:
+        return ascii_part[:28]
+    tail = (pid or uuid.uuid4().hex)[:8].replace("p_", "")
+    return f"g-{tail}"
+
+
+def inject_aixing_sdk(html_code, slug):
+    code = str(html_code or "")
+    m = re.search(r"<!DOCTYPE html[\s\S]*?</html>", code, re.I) or re.search(r"<html[\s\S]*?</html>", code, re.I)
+    if m:
+        code = m.group(0)
+    if "aixing_sdk.js" not in code:
+        snippet = f'<script src="/sdk/aixing_sdk.js"></script><script>if(window.Aixing){{Aixing.init({{slug:{json.dumps(slug)}}});}}</script>'
+        if "</head>" in code.lower():
+            code = re.sub(r"</head>", snippet + "</head>", code, count=1, flags=re.I)
+        elif "</body>" in code.lower():
+            code = re.sub(r"</body>", snippet + "</body>", code, count=1, flags=re.I)
+        else:
+            code = snippet + "\n" + code
+    return code
+
+
+def get_play_stats(conn, slug):
+    rows = conn.execute(
+        "SELECT session_id, event, duration_sec FROM play_events WHERE slug = ?", (slug,)
+    ).fetchall()
+    sess_max_dur = {}
+    sess_events = {}
+    for r in rows:
+        sid = r["session_id"] or "anon"
+        sess_max_dur[sid] = max(sess_max_dur.get(sid, 0), int(r["duration_sec"] or 0))
+        sess_events.setdefault(sid, set()).add(r["event"])
+    total_sessions = len(sess_max_dur)
+    avg_dur = round(sum(sess_max_dur.values()) / total_sessions, 1) if total_sessions else 0.0
+    restart_cnt = sum(1 for evs in sess_events.values() if "game_restart" in evs or "level_retry" in evs)
+    ad_cnt = sum(1 for evs in sess_events.values() if "ad_click" in evs or "ad_complete" in evs)
+    share_cnt = sum(1 for evs in sess_events.values() if "share_click" in evs)
+    win_cnt = sum(1 for r in rows if r["event"] == "level_win")
+    fail_cnt = sum(1 for r in rows if r["event"] == "level_fail")
+    regions = [
+        {"region": r["region"], "players": r["cnt"], "passes": r["passes"]}
+        for r in conn.execute(
+            "SELECT region, COUNT(*) AS cnt, SUM(passed) AS passes FROM play_scores WHERE slug = ? GROUP BY region ORDER BY passes DESC, cnt DESC LIMIT 10",
+            (slug,),
+        ).fetchall()
+    ]
+    return {
+        "slug": slug,
+        "totalSessions": total_sessions,
+        "avgDurationSec": avg_dur,
+        "restartRate": round((restart_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
+        "adClickRate": round((ad_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
+        "shareClickRate": round((share_cnt / total_sessions) * 100, 1) if total_sessions else 0.0,
+        "levelWins": win_cnt,
+        "levelFails": fail_cnt,
+        "regions": regions,
+    }
+
+
+def list_published_games(conn):
+    rows = conn.execute(
+        "SELECT slug, project_id, name, category, description, published_at, updated_at FROM published_games ORDER BY updated_at DESC"
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["stats"] = get_play_stats(conn, r["slug"])
+        item["playUrl"] = f"/play/{r['slug']}"
+        out.append(item)
+    return out
+
+
+def publish_project_to_play(conn, pid, req_slug="", desc=""):
+    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError("项目不存在")
+    proj = serialize_project(conn, prow)
+    demo = (proj.get("aiResult") or {}).get("demo") or ""
+    if not demo.strip():
+        raise ValueError("该项目还没有可玩原型 DEMO，请先生成或通过 MCP 推送游戏代码。")
+    existing = conn.execute("SELECT slug FROM published_games WHERE project_id = ? LIMIT 1", (pid,)).fetchone()
+    slug = re.sub(r"[^a-zA-Z0-9_-]", "", req_slug or "") or (existing["slug"] if existing else make_game_slug(proj["name"], pid))
+    now = datetime.now().isoformat()
+    final_desc = desc.strip() or proj.get("reskinTheme") or f"{proj.get('category', '轻度休闲')} · 即点即玩"
+    conn.execute(
+        """
+        INSERT INTO published_games (slug, project_id, name, category, description, html_code, published_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(slug) DO UPDATE SET
+            project_id=excluded.project_id, name=excluded.name, category=excluded.category,
+            description=excluded.description, html_code=excluded.html_code, updated_at=excluded.updated_at
+        """,
+        (slug, pid, proj["name"], proj.get("category") or "轻度休闲", final_desc, demo, now, now),
+    )
+    conn.commit()
+    return {"ok": True, "slug": slug, "playUrl": f"/play/{slug}", "stats": get_play_stats(conn, slug)}
+
+
+def build_play_square_html(games):
+    cards = ""
+    for g in games:
+        st = g["stats"]
+        cards += f"""
+        <a class="gcard" href="/play/{g['slug']}">
+          <div class="ghead">
+            <span class="gtag">{g['category'] or '轻度休闲'}</span>
+            <span class="gstat">{st['totalSessions']} 人玩过 · 均时 {st['avgDurationSec']}s</span>
+          </div>
+          <h3>{g['name']}</h3>
+          <p>{g['description']}</p>
+          <div class="gfoot"><span class="play-btn">立即开玩 →</span></div>
+        </a>"""
+    if not cards:
+        cards = '<div class="empty">暂未发布试玩游戏，请在艾星工作台第 3 页或通过 Codex MCP 发布第一款游戏。</div>'
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>艾星试玩展厅 · 扫码即玩</title>
+<style>
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{font-family:"Microsoft YaHei",-apple-system,sans-serif;background:#181c24;color:#eef2f7;min-height:100vh;padding:24px 16px 48px}}
+  .wrap{{max-width:960px;margin:0 auto}}
+  header{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid #2b3242}}
+  header h1{{font-size:24px}}
+  header span{{font-size:13px;color:#94a3b8}}
+  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px}}
+  .gcard{{text-decoration:none;color:inherit;background:#222836;border:1px solid #30394d;border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px;transition:border-color .15s,transform .15s}}
+  .gcard:hover{{border-color:#3b82f6;transform:translateY(-2px)}}
+  .ghead{{display:flex;justify-content:space-between;align-items:center;font-size:12px}}
+  .gtag{{padding:3px 9px;border-radius:999px;background:rgba(59,130,246,.18);color:#93c5fd;font-weight:600}}
+  .gstat{{color:#94a3b8}}
+  .gcard h3{{font-size:19px}}
+  .gcard p{{font-size:13.5px;color:#cbd5e1;line-height:1.55;flex:1}}
+  .gfoot{{margin-top:6px}}
+  .play-btn{{display:inline-block;padding:8px 16px;border-radius:10px;background:#2563eb;color:#fff;font-size:13.5px;font-weight:700}}
+  .empty{{grid-column:1/-1;text-align:center;padding:60px 20px;color:#94a3b8;background:#222836;border-radius:16px;border:1px dashed #30394d}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div><h1>艾星游科 · 试玩展厅</h1><span>即点即玩 · 零安装 · 自动采集真实游玩反馈</span></div>
+      <a href="/" style="color:#93c5fd;text-decoration:none;font-size:13px">进入管理后台 ↗</a>
+    </header>
+    <div class="grid">{cards}</div>
+  </div>
+</body>
+</html>"""
+
+
+def build_h5_export_zip(conn, pid):
+    import io, zipfile
+    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+    if not prow:
+        raise ValueError("项目不存在")
+    proj = serialize_project(conn, prow)
+    demo = (proj.get("aiResult") or {}).get("demo") or ""
+    if not demo.strip():
+        raise ValueError("该项目暂无可玩原型 DEMO，请先生成或通过 MCP 推送游戏代码。")
+    slug = make_game_slug(proj["name"], pid)
+    sdk_path = os.path.join(ROOT_DIR, "sdk", "aixing_sdk.js")
+    sdk_code = open(sdk_path, "r", encoding="utf-8").read() if os.path.isfile(sdk_path) else ""
+    # 导出为离线自包含 H5 包（引用同目录 aixing_sdk.js）
+    html_clean = inject_aixing_sdk(demo, slug).replace("/sdk/aixing_sdk.js", "./aixing_sdk.js")
+    readme = (
+        f"游戏名称：{proj['name']}\n"
+        f"分类 / 变现：{proj.get('category', '')} / {proj.get('monetization', 'IAA')}\n"
+        f"换皮方向：{proj.get('reskinTheme', '')}\n\n"
+        "=== 国内外极速验证上架指南 ===\n"
+        "1. 海外 itch.io（当天秒上、零软著）：新建 Web 项目 -> 直接上传本 ZIP 压缩包 -> 勾选 'This file will be played in the browser' 即可。\n"
+        "2. 海外 CrazyGames / Poki（3-7天过审、美金广告分成）：注册开发者 -> 上传本 ZIP -> 将 aixing_sdk.js 中的 showRewardAd 对接官方广告回调。\n"
+        "3. 国内 TapTap 小游戏 / 抖音 / 微信小游戏（纯 IAA 免版号）：备好企业软著与小程序备案 -> 将本 H5 工程导入对应开发者工具并替换 showRewardAd 为官方激励视频 API。\n"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("index.html", html_clean.encode("utf-8"))
+        zf.writestr("aixing_sdk.js", sdk_code.encode("utf-8"))
+        zf.writestr("README_多端上架指南.txt", readme.encode("utf-8"))
+    return f"{slug}_h5_pack.zip", buf.getvalue()
+
+
 def auto_sync_loop():
     """后台自动同步：启动时先补云端历史与缺失榜，再刷新当天实时榜，并自动 AI 评估新上榜游戏；之后每 4 小时重复。"""
     while True:
@@ -1655,6 +1880,13 @@ class AppHandler(SimpleHTTPRequestHandler):
         return APP_USER, APP_PASS
 
     def check_auth(self):
+        # 公开试玩展厅、SDK、游玩埋点与排行榜免密放行，方便手机扫码即玩
+        req_path = urlparse(self.path).path
+        if (
+            req_path in ("/play", "/play/", "/sdk/aixing_sdk.js", "/api/play/event", "/api/play/score", "/api/play/leaderboard", "/api/play/games")
+            or req_path.startswith("/play/")
+        ):
+            return True
         exp_user, exp_pass = self.get_active_auth()
         if not exp_pass:
             return True
@@ -1675,11 +1907,32 @@ class AppHandler(SimpleHTTPRequestHandler):
         self.wfile.write("需要登录：请输入管理员账号和密码".encode("utf-8"))
         return False
 
+    def send_html(self, html_str, status=200):
+        body = html_str.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if not self.check_auth():
             return
         parsed = urlparse(self.path)
         if not parsed.path.startswith("/api/"):
+            # /play 公开试玩展厅 & /play/<slug> 全屏扫码即玩
+            if parsed.path in ("/play", "/play/"):
+                with get_conn() as conn:
+                    return self.send_html(build_play_square_html(list_published_games(conn)))
+            m_play = re.match(r"^/play/([A-Za-z0-9_-]+)$", parsed.path)
+            if m_play:
+                slug = m_play.group(1)
+                with get_conn() as conn:
+                    row = conn.execute("SELECT html_code FROM published_games WHERE slug = ?", (slug,)).fetchone()
+                if not row:
+                    return self.send_html("<h3>未找到该试玩游戏，请返回 <a href='/play'>艾星试玩展厅</a></h3>", 404)
+                return self.send_html(inject_aixing_sdk(row["html_code"], slug))
             # 手机浏览器访问根路径时自动进入独立手机版 /m.html，PC 端保持原样不动
             if parsed.path in ("/", "/index.html"):
                 qs = parse_qs(parsed.query)
@@ -1730,6 +1983,53 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if parsed.path == "/api/projects":
                     rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
                     return self.send_json({"projects": [serialize_project(conn, r) for r in rows]})
+
+                if parsed.path == "/api/play/games":
+                    return self.send_json({"ok": True, "games": list_published_games(conn)}, cors=True)
+
+                if parsed.path == "/api/play/stats":
+                    slug = (qs.get("slug") or [""])[0]
+                    return self.send_json({"ok": True, "stats": get_play_stats(conn, slug)}, cors=True)
+
+                if parsed.path == "/api/play/leaderboard":
+                    slug = (qs.get("slug") or [""])[0]
+                    top_p = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT player_name, region, score, passed, created_at FROM play_scores WHERE slug = ? ORDER BY score DESC LIMIT 15",
+                            (slug,),
+                        ).fetchall()
+                    ]
+                    regions = [
+                        {"region": r["region"], "players": r["cnt"], "passes": r["passes"]}
+                        for r in conn.execute(
+                            "SELECT region, COUNT(*) AS cnt, SUM(passed) AS passes FROM play_scores WHERE slug = ? GROUP BY region ORDER BY passes DESC, cnt DESC LIMIT 10",
+                            (slug,),
+                        ).fetchall()
+                    ]
+                    tot = conn.execute("SELECT COUNT(*), SUM(passed) FROM play_scores WHERE slug = ?", (slug,)).fetchone()
+                    pass_rate = round((int(tot[1] or 0) / int(tot[0])) * 100, 1) if tot and tot[0] else 0.0
+                    return self.send_json({"ok": True, "topPlayers": top_p, "regions": regions, "passRate": pass_rate}, cors=True)
+
+                if parsed.path == "/api/mcp/stats":
+                    traj_cnt = conn.execute("SELECT count(*) FROM mcp_trajectories").fetchone()[0]
+                    pub_cnt = conn.execute("SELECT count(*) FROM published_games").fetchone()[0]
+                    ev_cnt = conn.execute("SELECT count(*) FROM play_events").fetchone()[0]
+                    return self.send_json({"ok": True, "trajectories": traj_cnt, "publishedGames": pub_cnt, "playEvents": ev_cnt})
+
+                m_exp = re.match(r"^/api/projects/([^/]+)/export-h5$", parsed.path)
+                if m_exp:
+                    try:
+                        fname, zbytes = build_h5_export_zip(conn, m_exp.group(1))
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                        self.send_header("Content-Length", str(len(zbytes)))
+                        self.end_headers()
+                        self.wfile.write(zbytes)
+                        return
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
 
                 if parsed.path == "/api/auth/settings":
                     u, p = self.get_active_auth()
@@ -1939,6 +2239,48 @@ class AppHandler(SimpleHTTPRequestHandler):
                     )
                     conn.commit()
                     return self.send_json({"ok": True, "file": {"file_id": fid, "filename": safe_name, "mime": mime, "rel_path": rel, "note": str(body.get("note") or "")}})
+
+                if parsed.path == "/api/play/event":
+                    conn.execute(
+                        "INSERT INTO play_events (slug, session_id, event, data_json, duration_sec, created_at) VALUES (?,?,?,?,?,?)",
+                        (
+                            str(body.get("slug") or ""),
+                            str(body.get("sessionId") or ""),
+                            str(body.get("event") or "ping"),
+                            json.dumps(body.get("data") or {}, ensure_ascii=False),
+                            int(body.get("durationSec") or 0),
+                            datetime.now().isoformat(),
+                        ),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True}, cors=True)
+
+                if parsed.path == "/api/play/score":
+                    conn.execute(
+                        "INSERT INTO play_scores (slug, player_name, region, score, passed, created_at) VALUES (?,?,?,?,?,?)",
+                        (
+                            str(body.get("slug") or ""),
+                            str(body.get("playerName") or "匿名玩家")[:20],
+                            str(body.get("region") or "全国")[:16],
+                            int(body.get("score") or 0),
+                            1 if body.get("passed") else 0,
+                            datetime.now().isoformat(),
+                        ),
+                    )
+                    conn.commit()
+                    return self.send_json({"ok": True}, cors=True)
+
+                if parsed.path == "/api/play/publish":
+                    try:
+                        res = publish_project_to_play(
+                            conn,
+                            str(body.get("projectId") or ""),
+                            str(body.get("slug") or ""),
+                            str(body.get("description") or ""),
+                        )
+                        return self.send_json(res)
+                    except Exception as ex:
+                        return self.send_json({"ok": False, "error": str(ex)}, 400)
 
                 if parsed.path == "/api/system/upgrade":
                     import subprocess, threading

@@ -840,32 +840,83 @@
             </div>
             <div class="p3-demo-side">
               <div class="p3-demo-box">
-                <h4>原型试玩控制</h4>
-                <div style="display:flex;gap:10px;flex-wrap:wrap">
-                  <button type="button" id="p3DemoReload" class="primary-btn">重新开始试玩</button>
-                  <button type="button" id="p3DemoOpenNew" class="tool-btn">新窗口全屏玩</button>
-                  <button type="button" id="p3DemoDownload" class="tool-btn accent-btn">下载单文件原型 (.html)</button>
+                <h4>试玩与一键分发</h4>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" id="p3DemoReload" class="tool-btn">重新开始</button>
+                  <button type="button" id="p3DemoOpenNew" class="tool-btn">全屏玩</button>
+                  <button type="button" id="p3DemoPublish" class="primary-btn">发布到 /play 试玩展厅</button>
+                  <button type="button" id="p3DemoZip" class="tool-btn accent-btn">导出 H5 上架包 (.zip)</button>
+                  <button type="button" id="p3DemoDownload" class="tool-btn">下载单页 (.html)</button>
+                </div>
+                <div id="p3PlayLinkBox" class="muted-sm" style="margin-top:10px"></div>
+              </div>
+              <div class="p3-demo-box">
+                <h4>连接 Codex / 反重力 / Cursor（MCP 造游）</h4>
+                <p class="muted-sm" style="margin-bottom:8px">把下方配置粘进 Codex / 反重力 MCP 设置，即可在聊天中直接拉取选品情报、写游戏、推回此手机框预览并一键发布到 <code>/play</code>。</p>
+                <pre id="p3McpCfg" style="margin:0;padding:10px 12px;border-radius:8px;background:#161922;color:#cbd5e1;font-size:12px;overflow-x:auto;border:1px solid var(--line)"></pre>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;flex-wrap:wrap">
+                  <span id="p3McpStat" class="muted-sm"></span>
+                  <button type="button" id="p3CopyMcp" class="tool-btn">复制 MCP 配置</button>
                 </div>
               </div>
               <div class="p3-demo-box">
-                <h4>制作人快速验手感要点</h4>
+                <h4>3 天极速验好玩红线</h4>
                 <ul>
-                  <li><b>前 15 秒上手度</b>：不看教程能不能直接点明白怎么玩？</li>
-                  <li><b>核心爽点反馈</b>：消除/得分/连击瞬间够不够解压？</li>
-                  <li><b>卡关与激励视频点</b>：刻意卡关或超时一次，体验「看广告复活/加时」弹窗转化感；</li>
-                  <li><b>直接发团队对齐</b>：点上方「下载单文件原型 (.html)」可直接发微信/飞书，程序和美术双击就能试玩对齐需求。</li>
+                  <li><b>平均游玩时长 ≥ 3 分钟</b> · <b>重开率 ≥ 40%</b></li>
+                  <li><b>激励视频点击率 ≥ 25%</b> · <b>战绩分享点击率 ≥ 5%</b></li>
+                  <li>导出 <code>.zip</code> 可当天零审核上传海外 <b>itch.io</b> 或 <b>CrazyGames / Poki</b> 测真实自然流量。</li>
                 </ul>
               </div>
             </div>
           </div>`;
         const frame = $("#p3DemoFrame");
         if (frame) frame.srcdoc = demoHtml;
+        const mcpJson = JSON.stringify({
+          mcpServers: {
+            "aixing-mcp": {
+              command: "python",
+              args: ["e:/yanfa/shuju/mcp_server.py"],
+            },
+          },
+        }, null, 2);
+        $("#p3McpCfg").textContent = mcpJson;
+        $("#p3CopyMcp").onclick = async () => {
+          await navigator.clipboard.writeText(mcpJson).catch(() => {});
+          $("#p3CopyMcp").textContent = "已复制";
+          setTimeout(() => { $("#p3CopyMcp").textContent = "复制 MCP 配置"; }, 1400);
+        };
+        fetch("/api/mcp/stats").then((r) => r.json()).then((s) => {
+          if (s.ok) $("#p3McpStat").textContent = `已发布 ${s.publishedGames} 款 · 记录 ${s.trajectories} 条 MCP 轨迹 · ${s.playEvents} 条游玩事件`;
+        }).catch(() => {});
         $("#p3DemoReload").onclick = () => { if (frame) frame.srcdoc = demoHtml; };
         $("#p3DemoOpenNew").onclick = () => {
           const blob = new Blob([demoHtml], { type: "text/html;charset=utf-8" });
           window.open(URL.createObjectURL(blob), "_blank");
         };
         $("#p3DemoDownload").onclick = () => downloadTextFile(`${p.name}_可玩原型DEMO.html`, demoHtml);
+        $("#p3DemoZip").onclick = () => {
+          window.location.href = `/api/projects/${encodeURIComponent(p.projectId)}/export-h5`;
+        };
+        $("#p3DemoPublish").onclick = async () => {
+          const btn = $("#p3DemoPublish");
+          btn.disabled = true; btn.textContent = "发布中...";
+          try {
+            const r = await fetch("/api/play/publish", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ projectId: p.projectId }),
+            });
+            const res = await r.json();
+            if (res.ok) {
+              const fullUrl = `${location.origin}${res.playUrl}`;
+              $("#p3PlayLinkBox").innerHTML = `已发布：<a href="${esc(res.playUrl)}" target="_blank" style="color:var(--accent);font-weight:600">${esc(fullUrl)} ↗</a> · <a href="/play" target="_blank" style="color:var(--accent)">查看试玩展厅</a>`;
+            } else {
+              alert("发布失败：" + (res.error || "未知错误"));
+            }
+          } finally {
+            btn.disabled = false; btn.textContent = "发布到 /play 试玩展厅";
+          }
+        };
       } else {
         const rendered = renderP3Markdown(content);
         state._p3CodeFiles = rendered.codeFiles;

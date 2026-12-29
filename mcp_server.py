@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""
+艾星游科标准 MCP 服务端（aixing-mcp · JSON-RPC 2.0 over stdio，零第三方依赖）
+支持 Codex CLI / Antigravity / Claude Code / Cursor 一键接入：
+  - 读取艾星选品与竞品采集情报
+  - 获取 aixing_sdk.js 接入规范与爆款心理学/社交/传播铁律
+  - 上传美术/音效素材
+  - 推送 H5 可玩游戏版本到艾星第 3 页实时预览（自动记录开发轨迹到 mcp_trajectories）
+  - 一键发布到 /play 试玩展厅并回读真实玩家游玩时长/重开率/广告点击率
+"""
+import base64
+import json
+import os
+import re
+import sys
+import uuid
+from datetime import datetime
+
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import server  # 复用同一份 SQLite 数据库与核心函数
+
+SDK_RULES_TEXT = """# 艾星游科 H5 小游戏开发与爆款铁律（aixing_sdk.js v1.0）
+
+## 1. 必须遵守的 3 条爆款基因（玩家心理学 + 社交 + 传播）
+1. **心理节奏**：第 1 关必须在 15~20 秒内让新手爽过；第 2 关精准制造“差最后 2 步就能过”的不甘心卡点（配合千局数值模拟校准，通关率 20%~30%），诱导重开或看激励视频复活。
+2. **社交攀比**：主页或结算页必须接入实时地域/全国排行（调用 `Aixing.submitScore` / `Aixing.getLeaderboard`），展示“击败全国 XX% 玩家 / 省份排行”。
+3. **传播钩子**：通关与失败页必须带「一键复制/保存破防或炫耀战绩文案」按钮，点击时上报 `Aixing.track('share_click')`。
+
+## 2. aixing_sdk.js 极简接入 API（发布到 /play 时会自动注入 `/sdk/aixing_sdk.js`）
+- 埋点上报（用于 /play 4 项硬指标验证）：
+  - `window.Aixing?.track('level_win', { level })`
+  - `window.Aixing?.track('level_fail', { level, remainSteps })`
+  - `window.Aixing?.track('game_restart', { level })`
+  - `window.Aixing?.track('share_click', { level, score })`
+- 统一激励视频出口（严禁写死私有广告逻辑，方便一键切换 Google H5 / 抖音 / 微信）：
+  - `window.Aixing ? Aixing.showRewardAd('复活清出3格', () => { /* 发奖 */ }) : onReward()`
+- 轻量地域排行榜：
+  - `await window.Aixing?.submitScore(score, region, playerName, passed)`
+  - `const lb = await window.Aixing?.getLeaderboard()`
+
+## 3. 画面与体验要求
+- 适配 372x680 手机竖屏全屏，触控灵敏，包含 5 界面闭环（主页大厅 → 局内多关 → 失败复活 → 双倍结算 → 皮肤/装扮商店）；
+- 音效、震动、粒子与视觉风格由 Codex / 反重力 按题材自由发挥做到最佳。
+"""
+
+TOOLS = [
+    {
+        "name": "aixing_list_projects",
+        "description": "列出艾星游科平台中的所有游戏复刻/开发项目（含分类、评级、是否有可玩原型、是否已发布到 /play）。",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "aixing_get_project_intel",
+        "description": "获取指定项目的完整竞品采集情报：玩法简介、玩家真实好评/差评痛点、换皮方向、买量前5秒钩子、实机截图本地路径及已生成的策划/美术/广告文档。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"projectId": {"type": "string", "description": "项目 ID（可先调用 aixing_list_projects 获取）"}},
+            "required": ["projectId"],
+        },
+    },
+    {
+        "name": "aixing_get_sdk_rules",
+        "description": "获取艾星极简接入脚本 aixing_sdk.js 的 API 规范，以及必须内置的玩家心理学、地域排行社交与战绩传播铁律。",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "aixing_upload_asset",
+        "description": "上传美术图片（透明PNG/JPG/SVG）或音频素材到指定项目目录，返回可在 H5 游戏中直接引用的 URL 路径。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "projectId": {"type": "string"},
+                "filename": {"type": "string", "description": "文件名如 hero.png / bg.jpg"},
+                "contentBase64": {"type": "string", "description": "文件二进制内容的 base64 编码"},
+                "mime": {"type": "string", "description": "MIME 类型，默认 image/png"},
+            },
+            "required": ["projectId", "filename", "contentBase64"],
+        },
+    },
+    {
+        "name": "aixing_push_build",
+        "description": "将 Codex / 反重力 编写好的单文件 HTML5 可玩游戏推送到艾星项目（立即在第 3 页手机框实时预览，并自动记录本次开发轨迹用于未来智能体沉淀）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "projectId": {"type": "string"},
+                "htmlCode": {"type": "string", "description": "完整的 <!DOCTYPE html>...</html> 游戏代码"},
+                "changeNote": {"type": "string", "description": "本次修改/迭代摘要（如：调整第2关为差2步卡点并加入省份榜）"},
+            },
+            "required": ["projectId", "htmlCode"],
+        },
+    },
+    {
+        "name": "aixing_publish_play",
+        "description": "将项目当前的可玩 H5 游戏一键发布到公开试玩展厅 /play/<slug>，返回可直接手机扫码试玩的路径。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "projectId": {"type": "string"},
+                "slug": {"type": "string", "description": "可选自定义短链名（仅字母数字短横线），留空自动生成"},
+                "description": {"type": "string", "description": "试玩展厅卡片一句话简介"},
+            },
+            "required": ["projectId"],
+        },
+    },
+    {
+        "name": "aixing_get_play_stats",
+        "description": "回读 /play/<slug> 试玩展厅的真实玩家数据：游玩人数、平均时长、重开率、激励视频点击率、分享点击率与地域榜，用于数据驱动调优。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string", "description": "已发布游戏的 slug（如留空则返回全部已发布游戏统计）"}},
+            "required": [],
+        },
+    },
+]
+
+
+def log_trajectory(conn, tool_name, project_id, args_summary, result_summary, ok=1):
+    try:
+        conn.execute(
+            "INSERT INTO mcp_trajectories (client, tool_name, project_id, args_json, result_summary, ok, created_at) VALUES (?,?,?,?,?,?,?)",
+            ("mcp", tool_name, str(project_id or ""), json.dumps(args_summary, ensure_ascii=False)[:1200], str(result_summary)[:600], int(ok), datetime.now().isoformat()),
+        )
+        conn.commit()
+    except Exception:
+        pass
+
+
+def handle_tool_call(name, args):
+    args = args or {}
+    with server.get_conn() as conn:
+        if name == "aixing_list_projects":
+            rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
+            pub_map = {r["project_id"]: r["slug"] for r in conn.execute("SELECT project_id, slug FROM published_games").fetchall()}
+            items = []
+            for r in rows:
+                p = server.serialize_project(conn, r)
+                items.append({
+                    "projectId": p["projectId"],
+                    "name": p["name"],
+                    "category": p["category"],
+                    "monetization": p["monetization"],
+                    "cloneGrade": p["cloneGrade"],
+                    "cloneCycle": p["cloneCycle"],
+                    "reskinTheme": p["reskinTheme"],
+                    "hasDemo": bool((p.get("aiResult") or {}).get("demo")),
+                    "publishedSlug": pub_map.get(p["projectId"], ""),
+                    "screenshotsCount": len(p.get("files") or []),
+                })
+            return {"projects": items}
+
+        if name == "aixing_get_project_intel":
+            pid = str(args.get("projectId") or "")
+            row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到项目 {pid}")
+            p = server.serialize_project(conn, row)
+            res = {
+                "projectId": p["projectId"],
+                "name": p["name"],
+                "category": p["category"],
+                "monetization": p["monetization"],
+                "reskinTheme": p["reskinTheme"],
+                "gameplayNotes": p["gameplayNotes"],
+                "adPoints": p["adPoints"],
+                "adHook": (p.get("uaPlan") or {}).get("adHook", ""),
+                "screenshots": [
+                    {"filename": f["filename"], "url": "/" + f["rel_path"], "localPath": os.path.join(ROOT_DIR, f["rel_path"])}
+                    for f in (p.get("files") or [])
+                ],
+                "captureLinks": p.get("captureLinks") or [],
+                "existingDocs": {k: (v[:1500] if isinstance(v, str) else "") for k, v in (p.get("aiResult") or {}).items() if k != "demo"},
+            }
+            log_trajectory(conn, name, pid, {"projectId": pid}, f"fetched intel for {p['name']}")
+            return res
+
+        if name == "aixing_get_sdk_rules":
+            return {"rules": SDK_RULES_TEXT}
+
+        if name == "aixing_upload_asset":
+            pid = str(args.get("projectId") or "")
+            fname = re.sub(r"[^a-zA-Z0-9._\u4e00-\u9fa5-]", "_", str(args.get("filename") or "asset.png"))
+            raw = base64.b64decode(str(args.get("contentBase64") or ""))
+            mime = str(args.get("mime") or "image/png")
+            fid = f"mcp_{uuid.uuid4().hex[:10]}"
+            pdir = os.path.join(server.UPLOAD_DIR, pid)
+            os.makedirs(pdir, exist_ok=True)
+            disk_name = f"{fid}_{fname}"
+            with open(os.path.join(pdir, disk_name), "wb") as f:
+                f.write(raw)
+            rel = f"data/uploads/{pid}/{disk_name}"
+            conn.execute(
+                "INSERT INTO project_files (file_id, project_id, filename, mime, rel_path, note, created_at) VALUES (?,?,?,?,?,?,?)",
+                (fid, pid, fname, mime, rel, "mcp_asset", datetime.now().isoformat()),
+            )
+            conn.commit()
+            log_trajectory(conn, name, pid, {"filename": fname, "bytes": len(raw)}, rel)
+            return {"ok": True, "url": "/" + rel, "fileId": fid}
+
+        if name == "aixing_push_build":
+            pid = str(args.get("projectId") or "")
+            html_code = str(args.get("htmlCode") or "")
+            change_note = str(args.get("changeNote") or "")
+            if len(html_code.strip()) < 50:
+                raise ValueError("htmlCode 内容过短，请传入完整可运行的 HTML5 游戏代码")
+            row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到项目 {pid}")
+            p = server.serialize_project(conn, row)
+            ai_res = dict(p.get("aiResult") or {})
+            ai_res["demo"] = html_code
+            conn.execute(
+                "UPDATE projects SET ai_result_json = ?, stage_idx = MAX(stage_idx, 3), updated_at = ? WHERE project_id = ?",
+                (json.dumps(ai_res, ensure_ascii=False), datetime.now().isoformat(), pid),
+            )
+            conn.commit()
+            log_trajectory(conn, name, pid, {"changeNote": change_note, "codeLen": len(html_code)}, "pushed build to demo preview")
+            return {"ok": True, "projectId": pid, "codeLength": len(html_code), "message": "已推送到艾星第 3 页「可玩原型 DEMO」实时预览"}
+
+        if name == "aixing_publish_play":
+            pid = str(args.get("projectId") or "")
+            res = server.publish_project_to_play(conn, pid, str(args.get("slug") or ""), str(args.get("description") or ""))
+            log_trajectory(conn, name, pid, {"slug": res["slug"]}, f"published to {res['playUrl']}")
+            return {
+                **res,
+                "localUrl": f"http://127.0.0.1:8080{res['playUrl']}",
+                "squareUrl": "http://127.0.0.1:8080/play",
+            }
+
+        if name == "aixing_get_play_stats":
+            slug = str(args.get("slug") or "").strip()
+            if slug:
+                return {"ok": True, "stats": server.get_play_stats(conn, slug)}
+            return {"ok": True, "games": server.list_published_games(conn)}
+
+        raise ValueError(f"未知工具: {name}")
+
+
+def send_msg(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    server.init_db()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except Exception:
+            continue
+        req_id = req.get("id")
+        method = req.get("method", "")
+        params = req.get("params") or {}
+
+        if method == "initialize":
+            send_msg({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "aixing-mcp", "version": "1.0.0"},
+                },
+            })
+        elif method == "notifications/initialized":
+            continue
+        elif method == "tools/list":
+            send_msg({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
+            tname = params.get("name", "")
+            targs = params.get("arguments") or {}
+            try:
+                out = handle_tool_call(tname, targs)
+                send_msg({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=2)}]},
+                })
+            except Exception as ex:
+                send_msg({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"isError": True, "content": [{"type": "text", "text": f"ERROR: {ex}"}]},
+                })
+        elif req_id is not None:
+            send_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+
+
+if __name__ == "__main__":
+    main()
