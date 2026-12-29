@@ -194,6 +194,15 @@ def init_db():
                 ok INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_builds (
+                build_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                html_code TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_project_builds_pid ON project_builds(project_id, version DESC);
             """
         )
         # 兼容旧库自动补列
@@ -201,6 +210,11 @@ def init_db():
         for col_name in ("icon_url", "store_url", "summary"):
             if col_name not in cols:
                 conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
+        pcols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
+        if "mcp_token" not in pcols:
+            conn.execute("ALTER TABLE projects ADD COLUMN mcp_token TEXT NOT NULL DEFAULT ''")
+        for r in conn.execute("SELECT project_id FROM projects WHERE mcp_token = '' OR mcp_token IS NULL").fetchall():
+            conn.execute("UPDATE projects SET mcp_token = ? WHERE project_id = ?", (f"ax_{uuid.uuid4().hex[:20]}", r["project_id"]))
 
 
 def list_dates(conn):
@@ -1022,6 +1036,7 @@ def serialize_project(conn, row):
         "checklist": jload(row["checklist_json"], DEFAULT_UNITY_CHECKLIST),
         "publishLogs": jload(row["publish_logs_json"], []),
         "uaPlan": jload(row["ua_plan_json"], {}),
+        "mcpToken": row["mcp_token"] if "mcp_token" in row.keys() else "",
         "files": files,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -1656,6 +1671,38 @@ def set_active_project_id(pid):
         pass
 
 
+def save_project_build(conn, pid, html_code, note=""):
+    row = conn.execute("SELECT MAX(version) FROM project_builds WHERE project_id = ?", (pid,)).fetchone()
+    ver = int((row[0] if row and row[0] else 0)) + 1
+    bid = f"b_{uuid.uuid4().hex[:10]}"
+    now = datetime.now().isoformat()
+    conn.execute(
+        "INSERT INTO project_builds (build_id, project_id, version, note, html_code, created_at) VALUES (?,?,?,?,?,?)",
+        (bid, pid, ver, str(note or f"第 {ver} 版构建")[:120], html_code, now),
+    )
+    conn.commit()
+    return {"buildId": bid, "version": ver, "note": str(note or f"第 {ver} 版构建")[:120], "createdAt": now}
+
+
+def list_project_builds(conn, pid, limit=12):
+    rows = conn.execute(
+        "SELECT build_id, version, note, LENGTH(html_code) AS code_len, created_at FROM project_builds WHERE project_id = ? ORDER BY version DESC LIMIT ?",
+        (pid, limit),
+    ).fetchall()
+    return [
+        {"buildId": r["build_id"], "version": r["version"], "note": r["note"], "codeLen": r["code_len"], "createdAt": r["created_at"]}
+        for r in rows
+    ]
+
+
+def lookup_project_by_mcp_token(conn, token):
+    tok = str(token or "").strip()
+    if not tok:
+        return ""
+    r = conn.execute("SELECT project_id FROM projects WHERE mcp_token = ?", (tok,)).fetchone()
+    return r["project_id"] if r else ""
+
+
 def make_game_slug(name, pid=""):
     ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", (name or "").lower()).strip("-")
     if len(ascii_part) >= 3:
@@ -2008,14 +2055,32 @@ class AppHandler(SimpleHTTPRequestHandler):
             pass
         return APP_USER, APP_PASS
 
+    def extract_mcp_token(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        tok = (qs.get("token") or [""])[0].strip()
+        if not tok:
+            auth = self.headers.get("Authorization", "")
+            if auth.startswith("Bearer "):
+                tok = auth[7:].strip()
+        return tok
+
     def check_auth(self):
         # 公开试玩展厅、SDK、游玩埋点与排行榜免密放行，方便手机扫码即玩
-        req_path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        req_path = parsed.path
         if (
             req_path in ("/play", "/play/", "/sdk/aixing_sdk.js", "/api/play/event", "/api/play/score", "/api/play/leaderboard", "/api/play/games")
             or req_path.startswith("/play/")
         ):
             return True
+        # /mcp 携带合法单项目独立 Token 时直接放行（免暴露管理员密码，且死锁到该项目）
+        if req_path == "/mcp":
+            tok = self.extract_mcp_token()
+            if tok:
+                with get_conn() as conn:
+                    if lookup_project_by_mcp_token(conn, tok):
+                        return True
         exp_user, exp_pass = self.get_active_auth()
         if not exp_pass:
             return True
@@ -2152,6 +2217,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                         return self.send_json({"ok": True, "isCloud": True, "clients": []})
                     return self.send_json(detect_local_mcp_clients())
 
+                m_blds = re.match(r"^/api/projects/([^/]+)/builds$", parsed.path)
+                if m_blds:
+                    return self.send_json({"ok": True, "builds": list_project_builds(conn, m_blds.group(1))})
+
                 m_exp = re.match(r"^/api/projects/([^/]+)/export-h5$", parsed.path)
                 if m_exp:
                     try:
@@ -2224,8 +2293,13 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if method == "tools/call":
                     tname = params.get("name", "")
                     targs = params.get("arguments") or {}
+                    tok = self.extract_mcp_token()
+                    forced_pid = ""
+                    if tok:
+                        with get_conn() as conn:
+                            forced_pid = lookup_project_by_mcp_token(conn, tok)
                     try:
-                        out = mcp_server.handle_tool_call(tname, targs)
+                        out = mcp_server.handle_tool_call(tname, targs, forced_pid=forced_pid)
                         return self.send_json({
                             "jsonrpc": "2.0",
                             "id": req_id,
@@ -2371,8 +2445,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                             project_id, game_id, name, category, monetization, clone_cycle, clone_grade,
                             stage_idx, status, reskin_theme, gameplay_notes, ad_points,
                             capture_links_json, ai_result_json, checklist_json, publish_logs_json,
-                            ua_plan_json, created_at, updated_at
-                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            ua_plan_json, mcp_token, created_at, updated_at
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         (
                             pid, str(body.get("gameId") or ""), name,
@@ -2388,6 +2462,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                             json.dumps(DEFAULT_UNITY_CHECKLIST, ensure_ascii=False),
                             json.dumps([], ensure_ascii=False),
                             json.dumps(ua_default, ensure_ascii=False),
+                            f"ax_{uuid.uuid4().hex[:20]}",
                             now, now,
                         ),
                     )
@@ -2395,6 +2470,28 @@ class AppHandler(SimpleHTTPRequestHandler):
                     set_active_project_id(pid)
                     row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
                     return self.send_json({"ok": True, "project": serialize_project(conn, row)})
+
+                m_tok = re.match(r"^/api/projects/([^/]+)/token/reset$", parsed.path)
+                if m_tok:
+                    pid = m_tok.group(1)
+                    new_tok = f"ax_{uuid.uuid4().hex[:20]}"
+                    conn.execute("UPDATE projects SET mcp_token = ?, updated_at = ? WHERE project_id = ?", (new_tok, datetime.now().isoformat(), pid))
+                    conn.commit()
+                    return self.send_json({"ok": True, "mcpToken": new_tok})
+
+                m_rb = re.match(r"^/api/projects/([^/]+)/builds/([^/]+)/rollback$", parsed.path)
+                if m_rb:
+                    pid, bid = m_rb.group(1), m_rb.group(2)
+                    brow = conn.execute("SELECT version, note, html_code FROM project_builds WHERE project_id = ? AND build_id = ?", (pid, bid)).fetchone()
+                    prow = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
+                    if not brow or not prow:
+                        return self.send_json({"ok": False, "error": "版本记录不存在"}, 404)
+                    proj = serialize_project(conn, prow)
+                    ai_res = dict(proj.get("aiResult") or {})
+                    ai_res["demo"] = brow["html_code"]
+                    conn.execute("UPDATE projects SET ai_result_json = ?, updated_at = ? WHERE project_id = ?", (json.dumps(ai_res, ensure_ascii=False), datetime.now().isoformat(), pid))
+                    conn.commit()
+                    return self.send_json({"ok": True, "version": brow["version"], "message": f"已回滚到 v{brow['version']}（{brow['note']}）"})
 
                 if parsed.path == "/api/projects/active":
                     pid = str(body.get("projectId") or "").strip()

@@ -854,32 +854,59 @@
                 <div id="p3PlayLinkBox" class="muted-sm" style="margin-top:10px"></div>
               </div>
               <div class="p3-demo-box">
-                <h4>本机 AI 编程工具 · 一键自动连接</h4>
-                <div id="p3McpClients" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"></div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-                  <span id="p3McpStat" class="muted-sm"></span>
-                  <button type="button" id="p3CopyMcp" class="tool-btn">复制造游指令</button>
+                <h4>本机工具与项目专属 MCP 密钥</h4>
+                <div id="p3McpClients" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px"></div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                  <button type="button" id="p3CopyMcp" class="primary-btn">复制本项目专属 MCP 指令（免密）</button>
+                  <button type="button" id="p3ResetToken" class="tool-btn">重置项目密钥</button>
                 </div>
+                <div id="p3McpStat" class="muted-sm"></div>
               </div>
               <div class="p3-demo-box">
-                <h4>3 天极速验好玩红线</h4>
-                <ul>
-                  <li><b>平均游玩时长 ≥ 3 分钟</b> · <b>重开率 ≥ 40%</b></li>
-                  <li><b>激励视频点击率 ≥ 25%</b> · <b>战绩分享点击率 ≥ 5%</b></li>
-                  <li>导出 <code>.zip</code> 可当天零审核上传海外 <b>itch.io</b> 或 <b>CrazyGames / Poki</b> 测真实自然流量。</li>
-                </ul>
+                <h4>版本历史（防多人覆盖 · 一键回滚）</h4>
+                <div id="p3BuildList" class="muted-sm">暂无推送版本记录</div>
               </div>
             </div>
           </div>`;
         const frame = $("#p3DemoFrame");
         if (frame) frame.srcdoc = demoHtml;
-        const mcpUrl = `${location.origin}/mcp`;
-        const mcpPrompt = `请通过 aixing-mcp（地址：${mcpUrl}）读取项目《${p.name}》（ID: ${p.projectId}）的竞品情报与爆款规范，优化这款 H5 小游戏（第1关15秒爽过、第2关差2步卡点、带地域排行与破防战绩分享），完成后推送回艾星预览并发布到 /play。`;
+        const tok = p.mcpToken || "";
+        const mcpUrl = tok ? `${location.origin}/mcp?token=${encodeURIComponent(tok)}` : `${location.origin}/mcp`;
+        const mcpPrompt = `请接入艾星游科《${p.name}》专属 MCP（地址：${mcpUrl}），调用 aixing_get_active_project 读取本项目情报与爆款规范，帮我优化这款 H5 小游戏并推送新版本预览。`;
         $("#p3CopyMcp").onclick = async () => {
           await navigator.clipboard.writeText(mcpPrompt).catch(() => {});
-          $("#p3CopyMcp").textContent = "已复制，直接发给 Codex / 反重力";
-          setTimeout(() => { $("#p3CopyMcp").textContent = "复制造游指令"; }, 1600);
+          $("#p3CopyMcp").textContent = "已复制本项目专属指令";
+          setTimeout(() => { $("#p3CopyMcp").textContent = "复制本项目专属 MCP 指令（免密）"; }, 1600);
         };
+        $("#p3ResetToken").onclick = async () => {
+          if (!confirm("重置后，旧的项目 MCP 链接将立即失效（可用于收回外包/协作权限），确认重置？")) return;
+          const r = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/token/reset`, { method: "POST" }).then((x) => x.json());
+          if (r.ok) { await refreshProjects(p.projectId); }
+        };
+        const renderBuilds = async () => {
+          const bEl = $("#p3BuildList");
+          if (!bEl) return;
+          try {
+            const res = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/builds`).then((r) => r.json());
+            const listB = res.builds || [];
+            if (!listB.length) { bEl.innerHTML = `<span class="muted-sm">通过 Codex / 反重力推送版本后，会自动在此留档（v1 / v2 / v3）支持随时回滚。</span>`; return; }
+            bEl.innerHTML = listB
+              .map(
+                (b) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-top:6px;border-radius:8px;background:var(--card);border:1px solid var(--line)">
+                  <div style="min-width:0"><b style="font-size:13px">v${b.version}</b> <span class="muted-sm">${esc(b.note)} · ${esc((b.createdAt || "").slice(5, 16).replace("T", " "))}</span></div>
+                  <button type="button" class="tool-btn" style="padding:3px 10px;font-size:12px" data-rb-bid="${esc(b.buildId)}">回滚</button>
+                </div>`
+              )
+              .join("");
+            bEl.querySelectorAll("[data-rb-bid]").forEach((btn) => {
+              btn.onclick = async () => {
+                const r2 = await fetch(`/api/projects/${encodeURIComponent(p.projectId)}/builds/${encodeURIComponent(btn.dataset.rbBid)}/rollback`, { method: "POST" }).then((r) => r.json());
+                if (r2.ok) { await refreshProjects(p.projectId); }
+              };
+            });
+          } catch (_) {}
+        };
+        renderBuilds();
         const renderLocalClients = async () => {
           const boxC = $("#p3McpClients");
           if (!boxC) return;

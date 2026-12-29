@@ -134,18 +134,20 @@ def log_trajectory(conn, tool_name, project_id, args_summary, result_summary, ok
         pass
 
 
-def _resolve_pid(conn, args):
+def _resolve_pid(conn, args, forced_pid=""):
+    if forced_pid:
+        return forced_pid
     pid = str((args or {}).get("projectId") or "").strip()
     if pid:
         return pid
     return server.get_active_project_id(conn)
 
 
-def handle_tool_call(name, args):
+def handle_tool_call(name, args, forced_pid=""):
     args = args or {}
     with server.get_conn() as conn:
         if name == "aixing_get_active_project":
-            pid = _resolve_pid(conn, args)
+            pid = _resolve_pid(conn, args, forced_pid)
             row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
             if not row:
                 raise ValueError("当前暂无活跃项目，请先在艾星网页选品页发起复刻。")
@@ -173,7 +175,10 @@ def handle_tool_call(name, args):
             return res
 
         if name == "aixing_list_projects":
-            rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
+            if forced_pid:
+                rows = conn.execute("SELECT * FROM projects WHERE project_id = ?", (forced_pid,)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
             pub_map = {r["project_id"]: r["slug"] for r in conn.execute("SELECT project_id, slug FROM published_games").fetchall()}
             items = []
             for r in rows:
@@ -193,7 +198,7 @@ def handle_tool_call(name, args):
             return {"projects": items}
 
         if name == "aixing_get_project_intel":
-            pid = _resolve_pid(conn, args)
+            pid = _resolve_pid(conn, args, forced_pid)
             row = conn.execute("SELECT * FROM projects WHERE project_id = ?", (pid,)).fetchone()
             if not row:
                 raise ValueError(f"未找到项目 {pid}")
@@ -221,7 +226,7 @@ def handle_tool_call(name, args):
             return {"rules": SDK_RULES_TEXT}
 
         if name == "aixing_upload_asset":
-            pid = _resolve_pid(conn, args)
+            pid = _resolve_pid(conn, args, forced_pid)
             fname = re.sub(r"[^a-zA-Z0-9._\u4e00-\u9fa5-]", "_", str(args.get("filename") or "asset.png"))
             raw = base64.b64decode(str(args.get("contentBase64") or ""))
             mime = str(args.get("mime") or "image/png")
@@ -241,7 +246,7 @@ def handle_tool_call(name, args):
             return {"ok": True, "url": "/" + rel, "fileId": fid}
 
         if name == "aixing_push_build":
-            pid = _resolve_pid(conn, args)
+            pid = _resolve_pid(conn, args, forced_pid)
             html_code = str(args.get("htmlCode") or "")
             change_note = str(args.get("changeNote") or "")
             if len(html_code.strip()) < 50:
@@ -257,11 +262,12 @@ def handle_tool_call(name, args):
                 (json.dumps(ai_res, ensure_ascii=False), datetime.now().isoformat(), pid),
             )
             conn.commit()
-            log_trajectory(conn, name, pid, {"changeNote": change_note, "codeLen": len(html_code)}, "pushed build to demo preview")
-            return {"ok": True, "projectId": pid, "codeLength": len(html_code), "message": "已推送到艾星第 3 页「可玩原型 DEMO」实时预览"}
+            bld = server.save_project_build(conn, pid, html_code, change_note)
+            log_trajectory(conn, name, pid, {"changeNote": change_note, "version": bld["version"], "codeLen": len(html_code)}, f"pushed v{bld['version']}")
+            return {"ok": True, "projectId": pid, "version": bld["version"], "buildId": bld["buildId"], "codeLength": len(html_code), "message": f"已保存为 v{bld['version']} 并推送到艾星第 3 页实时预览"}
 
         if name == "aixing_publish_play":
-            pid = _resolve_pid(conn, args)
+            pid = _resolve_pid(conn, args, forced_pid)
             res = server.publish_project_to_play(conn, pid, str(args.get("slug") or ""), str(args.get("description") or ""))
             log_trajectory(conn, name, pid, {"slug": res["slug"]}, f"published to {res['playUrl']}")
             return {
