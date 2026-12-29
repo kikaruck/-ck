@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>艾星游科 · 小游戏运营助手</title>
-  <link rel="stylesheet" href="styles.css?v=p1slim1" />
+  <link rel="stylesheet" href="styles.css?v=p3clean1" />
 </head>
 <body>
   <div class="shell">
@@ -249,59 +249,34 @@
         </div>
         <div id="p3Content">
           <header class="page-head">
-            <h2>AI 拆解复刻 · <span id="p3Title">-</span></h2>
+            <h2>AI 造游与拆解 · <span id="p3Title">-</span></h2>
             <div class="head-actions">
-              <select id="aiProvider" class="snap-select">
-                <option value="llm">火山方舟 / DeepSeek</option>
-                <option value="gemini">Gemini (视觉)</option>
-              </select>
-              <button id="openAiSettings2" class="tool-btn">配置 Key</button>
               <button class="primary-btn" data-goto="4">下一步：打包上架</button>
             </div>
           </header>
 
-          <div class="p3-role-tabs" id="aiModuleTabs">
-            <button data-mod="core" class="active">
-              <span class="p3-role-tag">发给策划</span>
-              <b>策划案与数值</b>
-              <small id="p3StCore">核心循环 · 关卡曲线 · JSON配置</small>
-            </button>
-            <button data-mod="reskin">
-              <span class="p3-role-tag">发给美术</span>
-              <b>美术资源清单</b>
-              <small id="p3StReskin">换皮方案 · UI与道具资产表</small>
-            </button>
-            <button data-mod="ads">
-              <span class="p3-role-tag">发给运营</span>
-              <b>广告与变现方案</b>
-              <small id="p3StAds">激励视频点位 · 防流失策略</small>
-            </button>
-            <button data-mod="unity">
-              <span class="p3-role-tag">发给程序</span>
-              <b>程序代码与架构</b>
-              <small id="p3StUnity">C#核心骨架 · 广告SDK封装</small>
-            </button>
-            <button data-mod="demo">
-              <span class="p3-role-tag">直接试玩</span>
-              <b>可玩原型 DEMO</b>
-              <small id="p3StDemo">手机框内试玩 · 验证手感</small>
-            </button>
+          <div class="p3-tab-bar" id="aiModuleTabs">
+            <button data-mod="demo" class="active">可玩原型 &amp; MCP</button>
+            <button data-mod="core">策划案与数值</button>
+            <button data-mod="reskin">美术资源清单</button>
+            <button data-mod="ads">广告与变现</button>
+            <button data-mod="unity">程序代码</button>
           </div>
 
           <div class="card">
-            <div class="p3-toolbar">
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <div class="seg" id="p3ViewSeg">
-                  <button data-v="preview" class="active">排版阅读</button>
-                  <button data-v="edit">编辑原文</button>
-                </div>
-                <span id="aiModDesc" class="muted-sm"></span>
-              </div>
+            <div class="p3-toolbar" id="p3Toolbar">
+              <span id="aiModDesc" class="muted-sm"></span>
               <div class="head-actions">
-                <button id="btnCopyPrompt" class="tool-btn">复制 Prompt</button>
-                <button id="btnExportMd" class="tool-btn">导出发给团队 (.md)</button>
-                <button id="btnCopyOut" class="tool-btn">复制全文</button>
                 <button id="btnRunAi" class="primary-btn">一键 AI 生成</button>
+                <button id="btnExportMd" class="tool-btn">导出文档</button>
+                <details class="more-menu" id="p3MoreMenu">
+                  <summary class="tool-btn">⋯ 更多</summary>
+                  <div class="more-pop">
+                    <button type="button" id="p3ToggleEdit" class="tool-btn">切换编辑原文</button>
+                    <button type="button" id="btnCopyOut" class="tool-btn">复制全文</button>
+                    <button type="button" id="btnCopyPrompt" class="tool-btn">复制 Prompt</button>
+                  </div>
+                </details>
               </div>
             </div>
             <div id="aiStatus" class="ai-status" hidden></div>
@@ -504,8 +479,6 @@
         <label class="full"><span>DeepSeek / 火山方舟 / OpenAI Base URL</span><input id="setLlmBase" value="https://ark.cn-beijing.volces.com/api/v3" /></label>
         <label class="full"><span>API Key <b id="stLlm" class="tag"></b></span><input id="setLlmKey" type="password" placeholder="留空保持不变" /></label>
         <label class="full"><span>模型名称</span><input id="setLlmModel" value="deepseek-v4-1-flash-261017" /></label>
-        <label class="full"><span>Gemini API Key（可选，看截图拆解）<b id="stGemini" class="tag"></b></span><input id="setGeminiKey" type="password" placeholder="留空保持不变" /></label>
-        <label class="full"><span>Gemini 模型</span><input id="setGeminiModel" value="gemini-2.5-flash" /></label>
 
         <div class="full" style="font-size:13px;font-weight:700;color:var(--accent);margin-top:8px;padding-top:10px;border-top:1px solid var(--line)">2. 网站访问密码（修改后即时生效）</div>
         <label><span>登录账号</span><input id="setAuthUser" value="admin" /></label>
@@ -521,7 +494,7 @@
   </div>
 
   <script src="data/source.js?v=dash23"></script>
-  <script src="app.js?v=mcp3"></script>
+  <script src="app.js?v=p3clean1"></script>
 </body>
 </html>
 

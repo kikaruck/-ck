@@ -534,6 +534,17 @@ code { background: var(--card2); padding: 2px 6px; border-radius: 4px; font-size
   font-size: 13px; font-weight: 600; margin-bottom: 10px;
 }
 
+/* 第3页极简标签栏 */
+.p3-tab-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.p3-tab-bar button {
+  padding: 9px 16px; border-radius: 999px; font-size: 14px; font-weight: 600;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted);
+}
+.p3-tab-bar button:hover { color: var(--text); border-color: var(--accent); }
+.p3-tab-bar button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.p3-tab-bar button.has-doc::after { content: " ·"; color: var(--ok); font-weight: 900; }
+.p3-tab-bar button.active.has-doc::after { color: #bbf7d0; }
+
 .ai-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .ai-tabs button {
   background: var(--card); border: 1px solid var(--line); padding: 9px 14px; border-radius: 8px;

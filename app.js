@@ -35,7 +35,7 @@
     category: "",
     projects: [],
     activeProjectId: localStorage.getItem("dy_active_proj") || "",
-    aiMod: "core",
+    aiMod: "demo",
   };
 
   function iconHtml(name, iconUrl = "", isWide = false) {
@@ -814,7 +814,10 @@
     const isEdit = state.p3View === "edit";
     $("#p3PreviewWrap").hidden = isEdit;
     $("#p3EditWrap").hidden = !isEdit;
-    document.querySelectorAll("#p3ViewSeg button").forEach((b) => b.classList.toggle("active", b.dataset.v === (isEdit ? "edit" : "preview")));
+    const expBtn = $("#btnExportMd");
+    if (expBtn) expBtn.hidden = state.aiMod === "demo";
+    const teBtn = $("#p3ToggleEdit");
+    if (teBtn) teBtn.textContent = isEdit ? "返回排版阅读" : "编辑原文";
 
     if (!isEdit) {
       const docEl = $("#p3DocView");
@@ -1614,10 +1617,9 @@
     renderPage3();
   });
 
-  $("#p3ViewSeg").addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (!b) return;
-    state.p3View = b.dataset.v;
+  $("#p3ToggleEdit")?.addEventListener("click", () => {
+    state.p3View = state.p3View === "edit" ? "preview" : "edit";
+    const m = $("#p3MoreMenu"); if (m) m.open = false;
     renderPage3();
   });
 
@@ -1673,7 +1675,7 @@
     st.textContent = "🤖 正在调用 AI 模型拆解生成中，请稍候...";
     st.hidden = false;
     const res = await DataSource.runAiAnalyze({
-      provider: $("#aiProvider").value,
+      provider: "llm",
       projectId: p.projectId,
       prompt: AI_MODS[state.aiMod].buildPrompt(p),
     });
@@ -1708,12 +1710,9 @@
       DataSource.getAiSettings(),
       fetch("/api/auth/settings").then((r) => r.json()).catch(() => ({ username: "admin", hasPassword: false })),
     ]);
-    $("#setGeminiModel").value = cfg.geminiModel || "gemini-2.5-flash";
     $("#setLlmBase").value = cfg.llmBase || "https://ark.cn-beijing.volces.com/api/v3";
     $("#setLlmModel").value = cfg.llmModel || "deepseek-v4-1-flash-261017";
-    $("#stGemini").textContent = cfg.hasGeminiKey ? "已配置" : "未配置";
     $("#stLlm").textContent = cfg.hasLlmKey ? "已配置" : "未配置";
-    $("#setGeminiKey").value = "";
     $("#setLlmKey").value = "";
     $("#setAuthUser").value = auth.username || "admin";
     $("#setAuthPass").value = "";
@@ -1722,7 +1721,7 @@
     $("#aiModal").hidden = false;
   }
   $("#openAiSettings").addEventListener("click", openAiModal);
-  $("#openAiSettings2").addEventListener("click", openAiModal);
+  $("#openAiSettings2")?.addEventListener("click", openAiModal);
   $("#closeAiModal").addEventListener("click", () => ($("#aiModal").hidden = true));
   $("#btnSystemUpgrade").addEventListener("click", async () => {
     const btn = $("#btnSystemUpgrade");
@@ -1748,8 +1747,6 @@
   $("#aiSettingsForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     await DataSource.saveAiSettings({
-      geminiKey: $("#setGeminiKey").value.trim(),
-      geminiModel: $("#setGeminiModel").value.trim(),
       llmBase: $("#setLlmBase").value.trim(),
       llmKey: $("#setLlmKey").value.trim(),
       llmModel: $("#setLlmModel").value.trim(),
